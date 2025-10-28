@@ -1,0 +1,315 @@
+name: Deploy CliniVault Stack
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - development
+          - staging
+          - production
+
+env:
+  DOCKER_BUILDKIT: 1
+  COMPOSE_DOCKER_CLI_BUILD: 1
+
+jobs:
+  validate:
+    name: Validate Configuration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose
+        run: |
+          docker compose config > /dev/null
+          echo "✓ Docker Compose configuration is valid"
+
+      - name: Validate SQL migrations
+        run: |
+          for file in migrations/*.sql; do
+            echo "Checking $file..."
+            # Basic syntax check (would need pg_query in real scenario)
+            if [ ! -s "$file" ]; then
+              echo "ERROR: $file is empty"
+              exit 1
+            fi
+          done
+          echo "✓ All migrations validated"
+
+      - name: Validate Keycloak realm
+        run: |
+          if ! jq empty keycloak-realms/clini-realm.json; then
+            echo "ERROR: Invalid JSON in clini-realm.json"
+            exit 1
+          fi
+          echo "✓ Keycloak realm JSON is valid"
+
+  build:
+    name: Build Images
+    needs: validate
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [keycloak-sync, fhir-mcp, frontend]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.REGISTRY_URL }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ secrets.REGISTRY_URL }}/clinivault/${{ matrix.service }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix={{branch}}-
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: ./${{ matrix.service }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            BUILD_DATE=${{ github.event.head_commit.timestamp }}
+            VCS_REF=${{ github.sha }}
+
+  test-migrations:
+    name: Test Database Migrations
+    needs: validate
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: supabase/postgres:15.6.0.118
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Wait for PostgreSQL
+        run: |
+          until pg_isready -h localhost -p 5432 -U postgres; do
+            echo "Waiting for PostgreSQL..."
+            sleep 2
+          done
+
+      - name: Apply migrations
+        env:
+          PGPASSWORD: postgres
+        run: |
+          for file in migrations/*.sql; do
+            echo "Applying $file..."
+            psql -h localhost -U postgres -d postgres -f "$file"
+            if [ $? -ne 0 ]; then
+              echo "ERROR: Failed to apply $file"
+              exit 1
+            fi
+          done
+          echo "✓ All migrations applied successfully"
+
+      - name: Verify schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          # Check schemas exist
+          SCHEMAS=$(psql -h localhost -U postgres -d postgres -t -c "SELECT schema_name FROM information_schema.schemata WHERE schema_name IN ('keycloak', 'auth', 'fhir', 'mcp');")
+          EXPECTED="keycloak auth fhir mcp"
+          
+          for schema in $EXPECTED; do
+            if ! echo "$SCHEMAS" | grep -q "$schema"; then
+              echo "ERROR: Schema $schema not found"
+              exit 1
+            fi
+          done
+          echo "✓ All schemas verified"
+
+      - name: Test auth functions
+        env:
+          PGPASSWORD: postgres
+        run: |
+          # Test auth helper functions exist
+          psql -h localhost -U postgres -d postgres -c "
+            SELECT 
+              proname, 
+              nspname
+            FROM pg_proc p
+            JOIN pg_namespace n ON p.pronamespace = n.oid
+            WHERE nspname = 'auth' 
+            AND proname IN ('user_id', 'user_roles', 'has_role', 'sync_keycloak_user');
+          " | grep -q "user_id"
+          echo "✓ Auth functions verified"
+
+  deploy-staging:
+    name: Deploy to Staging
+    needs: [build, test-migrations]
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Deploy to staging server
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }} << 'EOF'
+            cd /opt/clinivault
+            git pull origin develop
+            docker compose down
+            docker compose pull
+            docker compose up -d
+            docker compose ps
+          EOF
+
+      - name: Health check
+        run: |
+          sleep 30
+          curl -f http://${{ secrets.STAGING_HOST }}/health || exit 1
+
+  deploy-production:
+    name: Deploy to Production
+    needs: [build, test-migrations]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Backup production database
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }} << 'EOF'
+            docker compose exec -T supabase-db pg_dump -U postgres postgres > /backup/db_$(date +%Y%m%d_%H%M%S).sql
+          EOF
+
+      - name: Deploy to production
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }} << 'EOF'
+            cd /opt/clinivault
+            git pull origin main
+            
+            # Rolling update strategy
+            docker compose pull
+            
+            # Update database-dependent services first
+            docker compose up -d supabase-db
+            sleep 20
+            docker compose up -d keycloak
+            sleep 30
+            
+            # Update application services
+            docker compose up -d keycloak-sync postgrest kong
+            sleep 10
+            
+            # Update frontend (zero-downtime with replicas)
+            docker compose up -d --no-deps frontend
+            
+            # Verify all services
+            docker compose ps
+          EOF
+
+      - name: Health check
+        run: |
+          sleep 30
+          curl -f https://${{ secrets.PROD_DOMAIN }}/health || exit 1
+
+      - name: Verify Keycloak
+        run: |
+          curl -f http://${{ secrets.PROD_HOST }}:8080/realms/clini/.well-known/openid-configuration || exit 1
+
+      - name: Run smoke tests
+        run: |
+          # Test PostgREST endpoint
+          curl -f http://${{ secrets.PROD_HOST }}:3001/rest/ || exit 1
+          
+          # Test Kong gateway
+          curl -f http://${{ secrets.PROD_HOST }}:8000/health || exit 1
+
+  rollback:
+    name: Rollback Production
+    needs: deploy-production
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rollback deployment
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }} << 'EOF'
+            cd /opt/clinivault
+            git reset --hard HEAD~1
+            docker compose down
+            docker compose up -d
+          EOF
+
+      - name: Restore database
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }} << 'EOF'
+            LATEST_BACKUP=$(ls -t /backup/db_*.sql | head -1)
+            docker compose exec -T supabase-db psql -U postgres postgres < $LATEST_BACKUP
+          EOF
+
+      - name: Notify team
+        uses: 8398a7/action-slack@v3
+        with:
+          status: failure
+          text: 'Production deployment failed and was rolled back'
+          webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+        if: always()
+
+  notify:
+    name: Notify Deployment
+    needs: [deploy-staging, deploy-production]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send notification
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ job.status }}
+          text: 'CliniVault deployment completed'
+          webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+        if: always()

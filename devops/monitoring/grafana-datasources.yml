@@ -1,0 +1,65 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+      queryTimeout: 60s
+      httpMethod: POST
+
+  - name: Keycloak PostgreSQL
+    type: postgres
+    url: pgbouncer-keycloak:6432
+    database: postgres
+    user: postgres
+    secureJsonData:
+      password: ${KEYCLOAK_DB_PASSWORD}
+    jsonData:
+      sslmode: require
+      maxOpenConns: 10
+      maxIdleConns: 5
+      connMaxLifetime: 14400
+
+  - name: FHIR PostgreSQL
+    type: postgres
+    url: pgbouncer-fhir:6432
+    database: postgres
+    user: postgres
+    secureJsonData:
+      password: ${FHIR_DB_PASSWORD}
+    jsonData:
+      sslmode: require
+      maxOpenConns: 10
+      maxIdleConns: 5
+      connMaxLifetime: 14400
+
+  - name: App PostgreSQL
+    type: postgres
+    url: pgbouncer-app:6432
+    database: postgres
+    user: postgres
+    secureJsonData:
+      password: ${APP_DB_PASSWORD}
+    jsonData:
+      sslmode: require
+      maxOpenConns: 10
+      maxIdleConns: 5
+      connMaxLifetime: 14400
+
+  - name: Analytics PostgreSQL
+    type: postgres
+    url: supabase-analytics-primary:5432
+    database: postgres
+    user: postgres
+    secureJsonData:
+      password: ${ANALYTICS_DB_PASSWORD}
+    jsonData:
+      sslmode: require
+      maxOpenConns: 10
+      maxIdleConns: 5
+      connMaxLifetime: 14400

@@ -1,0 +1,336 @@
+{
+    "fhirServer": {
+        "core": {
+            "tenantIdHeaderName": "X-TENANT",
+            "dataSourceIdHeaderName": "X-DATASOURCE-ID",
+            "originalRequestUriHeaderName": "X-FHIR-FORWARDED-URL",
+            "defaultPrettyPrint": false,
+            "maxPageSize": 1000,
+            "maxPageIncludeCount": 1000,
+            "capabilityStatementCacheTimeout": 60,
+            "extendedCodeableConceptValidation": true,
+            "disableImplicitParsing": false,
+            "serverRegistryResourceProviderEnabled": true
+        },
+        "security": {
+            "cors": true,
+            "basic": {
+                "enabled": false
+            },
+            "certificates": {
+                "enabled": false
+            },
+            "oauth": {
+                "enabled": true,
+                "regUrl": "http://keycloak:8080/realms/clini/account",
+                "authUrl": "http://keycloak:8080/realms/clini/protocol/openid-connect/auth",
+                "tokenUrl": "http://keycloak:8080/realms/clini/protocol/openid-connect/token",
+                "manageUrl": "http://keycloak:8080/realms/clini/account",
+                "introspectUrl": "http://keycloak:8080/realms/clini/protocol/openid-connect/token/introspect",
+                "revokeUrl": "http://keycloak:8080/realms/clini/protocol/openid-connect/revoke",
+                "smart": {
+                    "enabled": true,
+                    "scopes": [
+                        "openid",
+                        "profile",
+                        "email",
+                        "launch",
+                        "launch/patient",
+                        "launch/encounter",
+                        "patient/*.read",
+                        "patient/*.write",
+                        "user/*.read",
+                        "user/*.write",
+                        "system/*.read",
+                        "system/*.write",
+                        "offline_access"
+                    ],
+                    "capabilities": [
+                        "launch-ehr",
+                        "launch-standalone",
+                        "client-public",
+                        "client-confidential-symmetric",
+                        "sso-openid-connect",
+                        "context-ehr-patient",
+                        "context-ehr-encounter",
+                        "context-standalone-patient",
+                        "context-standalone-encounter",
+                        "permission-offline",
+                        "permission-patient",
+                        "permission-user"
+                    ]
+                }
+            }
+        },
+        "notifications": {
+            "common": {
+                "includeResourceTypes": [
+                    "Patient",
+                    "Practitioner",
+                    "Observation",
+                    "Condition",
+                    "MedicationRequest",
+                    "Encounter",
+                    "DiagnosticReport",
+                    "CarePlan",
+                    "CareTeam"
+                ]
+            },
+            "websocket": {
+                "enabled": false
+            },
+            "kafka": {
+                "enabled": false,
+                "topicName": "fhir-notifications",
+                "connectionProperties": {
+                    "bootstrap.servers": "kafka:9092",
+                    "security.protocol": "PLAINTEXT"
+                }
+            }
+        },
+        "audit": {
+            "serviceClassName": "org.linuxforhealth.fhir.audit.impl.KafkaService",
+            "serviceProperties": {
+                "auditTopic": "FHIR_AUDIT",
+                "geoCity": "Dallas",
+                "geoState": "TX",
+                "geoCountry": "US",
+                "kafka": {
+                    "bootstrap.servers": "kafka:9092",
+                    "security.protocol": "PLAINTEXT",
+                    "sasl.mechanism": "PLAIN",
+                    "sasl.jaas.config": "",
+                    "ssl.protocol": "TLSv1.2",
+                    "ssl.enabled.protocols": "TLSv1.2",
+                    "ssl.endpoint.identification.algorithm": "HTTPS"
+                },
+                "mapper": {
+                    "hostname": true,
+                    "eventType": true,
+                    "timestamp": true,
+                    "clientCertCn": false,
+                    "clientCertIssuerOu": false,
+                    "userName": true,
+                    "tenantId": true,
+                    "location": true,
+                    "description": true,
+                    "batch": true,
+                    "queryParameters": false,
+                    "patientId": true,
+                    "context": true
+                }
+            },
+            "hostnameOverride": "fhir-server"
+        },
+        "persistence": {
+            "factoryClassname": "org.linuxforhealth.fhir.persistence.jdbc.FHIRPersistenceJDBCFactory",
+            "common": {
+                "__comment": "Configuration properties common to all persistence layer implementations",
+                "updateCreateEnabled": true
+            },
+            "jdbc": {
+                "enableCodeSystemsCache": true,
+                "enableParameterNamesCache": true,
+                "enableResourceTypesCache": true
+            },
+            "datasources": {
+                "default": {
+                    "type": "postgresql",
+                    "currentSchema": "fhir",
+                    "searchOptimizerOptions": {
+                        "from_collapse_limit": 12,
+                        "join_collapse_limit": 12
+                    },
+                    "connectionProperties": {
+                        "serverName": "supabase-fhir-primary",
+                        "portNumber": 5432,
+                        "databaseName": "postgres",
+                        "user": "${env.FHIR_DB_USER:fhir_user}",
+                        "password": "${env.FHIR_DB_PASSWORD}",
+                        "currentSchema": "fhir",
+                        "ssl": "true",
+                        "sslmode": "require",
+                        "ApplicationName": "IBM_FHIR_Server",
+                        "prepareThreshold": 0,
+                        "loginTimeout": 30,
+                        "connectTimeout": 30,
+                        "socketTimeout": 90,
+                        "tcpKeepAlive": "true"
+                    }
+                }
+            }
+        },
+        "bulkdata": {
+            "enabled": true,
+            "core": {
+                "api": {
+                    "url": "https://localhost:9443/ibm/api/batch",
+                    "user": "fhiradmin",
+                    "password": "change-password",
+                    "trustStore": "resources/security/fhirTrustStore.p12",
+                    "trustStorePassword": "change-password",
+                    "trustAll": true
+                },
+                "cos": {
+                    "partUploadTriggerSize": 10,
+                    "objectSizeThreshold": 209715200,
+                    "objectResourceCountThreshold": 200000,
+                    "requestTimeout": 120000,
+                    "socketTimeout": 120000,
+                    "useServerTruststore": true
+                },
+                "pageSize": 1000,
+                "maxPartitions": 3,
+                "maxInputs": 5,
+                "iamEndpoint": "https://iam.cloud.ibm.com/oidc/token",
+                "maxChunkReadTime": 90000,
+                "defaultExportProvider": "default",
+                "defaultImportProvider": "default",
+                "defaultOutcomeProvider": "default"
+            },
+            "storageProviders": {
+                "default": {
+                    "type": "file",
+                    "fileBase": "/output/bulkdata",
+                    "validBaseUrls": [
+                        "https://localhost:9443/output/bulkdata"
+                    ]
+                }
+            }
+        },
+        "operations": {
+            "erase": {
+                "enabled": false,
+                "allowedRoles": [
+                    "FHIROperationAdmin"
+                ]
+            },
+            "membermatch": {
+                "enabled": false,
+                "strategy": "default",
+                "extendedProps": {
+                    "date": "2022-01-01"
+                }
+            },
+            "everything": {
+                "enabled": true
+            },
+            "docref": {
+                "enabled": true
+            },
+            "convert": {
+                "enabled": false
+            },
+            "reindex": {
+                "enabled": false,
+                "concurrency": 10
+            },
+            "import": {
+                "enabled": true
+            },
+            "export": {
+                "enabled": true
+            }
+        },
+        "resources": {
+            "open": true,
+            "Resource": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "history",
+                    "search",
+                    "update",
+                    "patch",
+                    "delete"
+                ],
+                "searchParameters": {
+                    "_id": "http://hl7.org/fhir/SearchParameter/Resource-id",
+                    "_lastUpdated": "http://hl7.org/fhir/SearchParameter/Resource-lastUpdated"
+                },
+                "searchIncludes": [
+                    "*"
+                ],
+                "searchRevIncludes": [
+                    "*"
+                ],
+                "searchParameterCombinations": [
+                    "*"
+                ]
+            },
+            "Patient": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "history",
+                    "search",
+                    "update",
+                    "delete"
+                ],
+                "searchIncludes": [
+                    "Patient:general-practitioner",
+                    "Patient:organization",
+                    "Patient:link"
+                ],
+                "profiles": {
+                    "atLeastOne": [
+                        "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient"
+                    ]
+                }
+            },
+            "Observation": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "history",
+                    "search",
+                    "update",
+                    "delete"
+                ],
+                "searchIncludes": [
+                    "Observation:patient",
+                    "Observation:performer",
+                    "Observation:encounter"
+                ]
+            },
+            "Practitioner": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "history",
+                    "search",
+                    "update"
+                ]
+            },
+            "CareTeam": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "history",
+                    "search",
+                    "update",
+                    "delete"
+                ]
+            }
+        },
+        "term": {
+            "capabilitiesUrl": "http://localhost:8080/fhir-term/api/v1",
+            "remoteCodeSystemSearchSupported": false,
+            "graphTermServiceProviders": [
+                {
+                    "enabled": true,
+                    "timeLimit": 90000,
+                    "configuration": {
+                        "graph.tx-cache-size": 10000
+                    }
+                }
+            ]
+        }
+    },
+    "__comment": "Multi-tenant configuration: X-TENANT header is required for all requests. Tenant validation and RLS enforcement happens via custom interceptor (TenantHeaderFilter.java) which sets app.current_tenant GUC in PostgreSQL session."
+}

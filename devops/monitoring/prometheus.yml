@@ -1,0 +1,132 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'clinivault'
+    environment: 'production'
+
+# Alertmanager configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+# Load rules
+rule_files:
+  - '/etc/prometheus/alerts/*.yml'
+
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # PostgreSQL Keycloak DB
+  - job_name: 'postgres-keycloak'
+    static_configs:
+      - targets: ['postgres-exporter-keycloak:9187']
+        labels:
+          database: 'keycloak'
+          project: 'supabase-keycloak'
+          workload: 'auth'
+
+  # PostgreSQL FHIR DB
+  - job_name: 'postgres-fhir'
+    static_configs:
+      - targets: ['postgres-exporter-fhir:9187']
+        labels:
+          database: 'fhir'
+          project: 'supabase-fhir'
+          workload: 'healthcare'
+
+  # PostgreSQL App DB
+  - job_name: 'postgres-app'
+    static_configs:
+      - targets: ['postgres-exporter-app:9187']
+        labels:
+          database: 'app'
+          project: 'supabase-app'
+          workload: 'application'
+
+  # PostgreSQL Analytics DB
+  - job_name: 'postgres-analytics'
+    static_configs:
+      - targets: ['postgres-exporter-analytics:9187']
+        labels:
+          database: 'analytics'
+          project: 'supabase-analytics'
+          workload: 'olap'
+
+  # PgBouncer metrics
+  - job_name: 'pgbouncer'
+    static_configs:
+      - targets:
+          - 'pgbouncer-keycloak:9127'
+          - 'pgbouncer-fhir:9127'
+          - 'pgbouncer-app:9127'
+        labels:
+          component: 'connection-pool'
+
+  # Keycloak metrics
+  - job_name: 'keycloak'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['keycloak:8080']
+        labels:
+          component: 'auth-server'
+
+  # IBM FHIR Server (JVM metrics)
+  - job_name: 'ibm-fhir'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['ibm-fhir:9443']
+        labels:
+          component: 'fhir-server'
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true
+
+  # Kong Gateway
+  - job_name: 'kong'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['kong:8001']
+        labels:
+          component: 'api-gateway'
+
+  # PostgREST
+  - job_name: 'postgrest'
+    static_configs:
+      - targets: ['postgrest-app:3000']
+        labels:
+          component: 'rest-api'
+
+  # Sync Service
+  - job_name: 'sync-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['sync-service:8000']
+        labels:
+          component: 'etl'
+
+  # Redis
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis:6379']
+        labels:
+          component: 'cache'
+
+  # HAProxy (FHIR load balancer)
+  - job_name: 'haproxy'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['haproxy-fhir:8404']
+        labels:
+          component: 'load-balancer'
+
+  # Node exporter for system metrics (if added)
+  - job_name: 'node'
+    static_configs:
+      - targets: ['node-exporter:9100']
+        labels:
+          component: 'system'

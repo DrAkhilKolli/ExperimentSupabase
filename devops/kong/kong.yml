@@ -1,0 +1,59 @@
+_format_version: "3.0"
+_transform: true
+
+# Kong API Gateway Configuration for CliniVault
+# Routes requests to PostgREST and other services
+
+services:
+  - name: postgrest
+    url: http://postgrest:3000
+    routes:
+      - name: postgrest-route
+        paths:
+          - /rest
+        strip_path: true
+        plugins:
+          - name: cors
+            config:
+              origins:
+                - http://localhost:3000
+                - http://localhost:8000
+              methods:
+                - GET
+                - POST
+                - PUT
+                - PATCH
+                - DELETE
+                - OPTIONS
+              headers:
+                - Authorization
+                - Content-Type
+                - X-Client-Info
+                - apikey
+              exposed_headers:
+                - Content-Range
+                - X-Content-Range
+              credentials: true
+              max_age: 3600
+
+  - name: keycloak
+    url: http://keycloak:8080
+    routes:
+      - name: keycloak-route
+        paths:
+          - /auth
+        strip_path: false
+
+  - name: fhir-mcp
+    url: http://fhir-mcp:8000
+    routes:
+      - name: fhir-mcp-route
+        paths:
+          - /api/fhir
+        strip_path: true
+        plugins:
+          - name: cors
+            config:
+              origins:
+                - "*"
+              credentials: true

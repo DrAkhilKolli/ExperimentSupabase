@@ -1,0 +1,232 @@
+# Docker Compose - Local Development
+# Full stack with frontend, AI agents, LocalStack S3, and all services
+
+version: '3.8'
+
+networks:
+  clinivault-local:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+services:
+  #############################################################################
+  # Frontend - CliniDeskUI
+  #############################################################################
+  frontend:
+    build:
+      context: ../CliniDeskUI-main
+      dockerfile: Dockerfile
+    container_name: clinidesk-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - VITE_KEYCLOAK_URL=http://keycloak:8080
+      - VITE_KEYCLOAK_REALM=clini
+      - VITE_KEYCLOAK_CLIENT_ID=frontend-app
+      - VITE_FHIR_API_URL=https://ibm-fhir:9443/fhir-server/api/v4
+      - VITE_MCP_API_URL=http://fhir-mcp:8000
+      - VITE_AI_API_URL=http://ai-agents:8001
+      - VITE_SUPABASE_URL=http://supabase-kong:8000
+      - VITE_SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
+      - VITE_S3_ENDPOINT=http://localstack:4566
+      - VITE_S3_BUCKET=clinivault-files
+      - VITE_DEMO_MODE=false
+    networks:
+      - clinivault-local
+    depends_on:
+      - keycloak
+      - ibm-fhir
+      - ai-agents
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:3000" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  #############################################################################
+  # AI Agents Service
+  #############################################################################
+  ai-agents:
+    build:
+      context: ../ai-agents
+      dockerfile: Dockerfile
+    container_name: ai-agents
+    ports:
+      - "8001:8001"
+    environment:
+      - ENVIRONMENT=development
+      - DEBUG=true
+      - KEYCLOAK_URL=http://keycloak:8080
+      - KEYCLOAK_REALM=clini
+      - KEYCLOAK_CLIENT_ID=ai-agents
+      - KEYCLOAK_CLIENT_SECRET=${AI_AGENTS_CLIENT_SECRET}
+      - FHIR_MCP_URL=http://fhir-mcp:8000
+      - FHIR_API_URL=https://ibm-fhir:9443/fhir-server/api/v4
+      - SUPABASE_URL=http://supabase-kong:8000
+      - SUPABASE_SERVICE_KEY=${SUPABASE_SERVICE_KEY}
+      - SUPABASE_DB_URL=postgresql://postgres:${POSTGRES_PASSWORD}@supabase-app-db:5432/postgres
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_REGION=us-east-1
+      - AWS_S3_BUCKET=clinivault-files
+      - AWS_S3_ENDPOINT=http://localstack:4566
+      - USE_LOCALSTACK=true
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - DEFAULT_LLM_PROVIDER=openai
+      - REDIS_URL=redis://redis:6379
+      - ENABLE_METRICS=true
+      - ENABLE_AGENT_TRACING=true
+    volumes:
+      - ../ai-agents/src:/app/src:ro
+    networks:
+      - clinivault-local
+    depends_on:
+      - keycloak
+      - redis
+      - supabase-app-db
+      - localstack
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8001/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  #############################################################################
+  # LocalStack - S3 Mock
+  #############################################################################
+  localstack:
+    image: localstack/localstack:latest
+    container_name: localstack
+    ports:
+      - "4566:4566"
+      - "4571:4571"
+    environment:
+      - SERVICES=s3
+      - DEBUG=1
+      - DATA_DIR=/tmp/localstack/data
+      - AWS_DEFAULT_REGION=us-east-1
+    volumes:
+      - ./localstack-data:/tmp/localstack/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - clinivault-local
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:4566/_localstack/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  #############################################################################
+  # Redis - Caching and Sessions
+  #############################################################################
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    networks:
+      - clinivault-local
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  #############################################################################
+  # Supabase - App Data Database
+  #############################################################################
+  supabase-app-db:
+    image: supabase/postgres:15.6.1.147
+    container_name: supabase-app-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+      POSTGRES_PORT: 5432
+    ports:
+      - "54322:5432"
+    volumes:
+      - supabase-app-data:/var/lib/postgresql/data
+      - ../supabase-master/migrations-app:/docker-entrypoint-initdb.d:ro
+    networks:
+      - clinivault-local
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Supabase Studio for App DB
+  supabase-studio:
+    image: supabase/studio:latest
+    container_name: supabase-studio
+    ports:
+      - "54323:3000"
+    environment:
+      SUPABASE_URL: http://supabase-kong:8000
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY}
+      STUDIO_PG_META_URL: http://supabase-app-db:5432
+    networks:
+      - clinivault-local
+    depends_on:
+      - supabase-app-db
+
+  # Supabase Kong API Gateway
+  supabase-kong:
+    image: kong:3.4-alpine
+    container_name: supabase-kong
+    ports:
+      - "54321:8000"
+      - "54344:8443"
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /var/lib/kong/kong.yml
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+    volumes:
+      - ./kong.yml:/var/lib/kong/kong.yml:ro
+    networks:
+      - clinivault-local
+    depends_on:
+      - supabase-app-db
+  #############################################################################
+  # Keycloak - Already configured in production compose
+  #############################################################################
+  # (Keep existing Keycloak configuration from production compose)
+
+  #############################################################################
+  # IBM FHIR Server - Already configured
+  #############################################################################
+  # (Keep existing IBM FHIR configuration from production compose)
+
+  #############################################################################
+  # FHIR-MCP - Already configured  
+  #############################################################################
+  # (Keep existing FHIR-MCP configuration)
+
+  #############################################################################
+  # FHIR Databases - Already configured
+  #############################################################################
+  # (Keep existing Supabase FHIR primary/replicas)
+
+  #############################################################################
+  # PgBouncer, HAProxy, Monitoring - Already configured
+  #############################################################################
+  # (Keep existing supporting services)
+
+volumes:
+  redis-data:
+  supabase-app-data:
+  localstack-data:
+
+    # Note: This compose file extends docker-compose.production.yml
+    # To run full stack: docker-compose -f docker-compose.production.yml -f docker-compose.local.yml up

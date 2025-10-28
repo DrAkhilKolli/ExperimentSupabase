@@ -1,0 +1,36 @@
+{
+  "folders": [
+    {
+      "path": "supabase-master"
+    },
+    {
+      "path": "keycloak-main"
+    },
+    {
+      "path": "FHIR-MCP"
+    },
+    {
+      "path": "FHIR-main"
+    }
+    {
+      "path": "CliniDeskUI-main"
+    },
+    {
+      "path": "devops"
+    }
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/node_modules": true,
+      "**/__pycache__": true,
+      "**/dist": true,
+      "**/build": true
+    },
+    "editor.formatOnSave": true,
+    "git.confirmSync": false,
+    "terminal.integrated.cwd": "${workspaceFolder}",
+    "github.copilot.enable": {
+      "*": true
+    }
+  }
+}

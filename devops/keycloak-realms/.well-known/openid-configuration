@@ -1,0 +1,49 @@
+{
+    "issuer": "http://keycloak:8080/realms/clini",
+    "authorization_endpoint": "http://keycloak:8080/realms/clini/protocol/openid-connect/auth",
+    "token_endpoint": "http://keycloak:8080/realms/clini/protocol/openid-connect/token",
+    "token_introspection_endpoint": "http://keycloak:8080/realms/clini/protocol/openid-connect/token/introspect",
+    "userinfo_endpoint": "http://keycloak:8080/realms/clini/protocol/openid-connect/userinfo",
+    "end_session_endpoint": "http://keycloak:8080/realms/clini/protocol/openid-connect/logout",
+    "jwks_uri": "http://keycloak:8080/realms/clini/protocol/openid-connect/certs",
+    "grant_types_supported": [
+        "authorization_code",
+        "refresh_token",
+        "client_credentials",
+        "password"
+    ],
+    "response_types_supported": [
+        "code",
+        "token",
+        "id_token",
+        "code id_token",
+        "code token"
+    ],
+    "scopes_supported": [
+        "openid",
+        "profile",
+        "email",
+        "offline_access",
+        "roles",
+        "smart-on-fhir"
+    ],
+    "token_endpoint_auth_methods_supported": [
+        "client_secret_post",
+        "client_secret_basic"
+    ],
+    "claims_supported": [
+        "sub",
+        "iss",
+        "aud",
+        "exp",
+        "iat",
+        "auth_time",
+        "name",
+        "given_name",
+        "family_name",
+        "email",
+        "fhirUser",
+        "launch_context",
+        "patient"
+    ]
+}

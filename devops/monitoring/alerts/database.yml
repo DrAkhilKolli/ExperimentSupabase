@@ -1,0 +1,270 @@
+groups:
+  - name: database_alerts
+    interval: 30s
+    rules:
+      # High connection count
+      - alert: HighDatabaseConnections
+        expr: pg_stat_database_numbackends > 180
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "High database connection count on {{ $labels.database }}"
+          description: "Database {{ $labels.database }} has {{ $value }} connections (threshold: 180)"
+
+      # Connection exhaustion
+      - alert: DatabaseConnectionExhaustion
+        expr: (pg_stat_database_numbackends / pg_settings_max_connections) > 0.9
+        for: 2m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Database connection pool near exhaustion on {{ $labels.database }}"
+          description: "Database {{ $labels.database }} is using {{ $value | humanizePercentage }} of max connections"
+
+      # Replication lag
+      - alert: ReplicationLag
+        expr: pg_replication_lag > 10
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "High replication lag on {{ $labels.database }}"
+          description: "Replication lag is {{ $value }} seconds on {{ $labels.database }}"
+
+      # Critical replication lag
+      - alert: CriticalReplicationLag
+        expr: pg_replication_lag > 60
+        for: 2m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Critical replication lag on {{ $labels.database }}"
+          description: "Replication lag is {{ $value }} seconds on {{ $labels.database }}"
+
+      # Disk space
+      - alert: LowDiskSpace
+        expr: (pg_database_size_bytes / node_filesystem_size_bytes) > 0.8
+        for: 10m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "Low disk space on {{ $labels.database }}"
+          description: "Database {{ $labels.database }} is using {{ $value | humanizePercentage }} of disk space"
+
+      # Transaction rate spike
+      - alert: HighTransactionRate
+        expr: rate(pg_stat_database_xact_commit[5m]) > 1000
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "High transaction rate on {{ $labels.database }}"
+          description: "Database {{ $labels.database }} has {{ $value }} transactions/sec"
+
+      # Long-running queries
+      - alert: LongRunningQueries
+        expr: pg_stat_activity_max_tx_duration > 300
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "Long-running queries detected on {{ $labels.database }}"
+          description: "Longest query has been running for {{ $value }} seconds"
+
+      # Deadlocks
+      - alert: DatabaseDeadlocks
+        expr: rate(pg_stat_database_deadlocks[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "Deadlocks detected on {{ $labels.database }}"
+          description: "{{ $value }} deadlocks/sec on {{ $labels.database }}"
+
+      # Cache hit ratio
+      - alert: LowCacheHitRatio
+        expr: pg_stat_database_blks_hit / (pg_stat_database_blks_hit + pg_stat_database_blks_read) < 0.95
+        for: 15m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "Low cache hit ratio on {{ $labels.database }}"
+          description: "Cache hit ratio is {{ $value | humanizePercentage }} on {{ $labels.database }}"
+
+  - name: pgbouncer_alerts
+    interval: 30s
+    rules:
+      # PgBouncer connection pool saturation
+      - alert: PgBouncerPoolSaturation
+        expr: (pgbouncer_pools_client_active_connections / pgbouncer_pools_client_maxwait_connections) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          component: pgbouncer
+        annotations:
+          summary: "PgBouncer pool near saturation"
+          description: "Pool {{ $labels.database }} is {{ $value | humanizePercentage }} full"
+
+      # PgBouncer waiting clients
+      - alert: PgBouncerWaitingClients
+        expr: pgbouncer_pools_client_waiting_connections > 10
+        for: 2m
+        labels:
+          severity: warning
+          component: pgbouncer
+        annotations:
+          summary: "PgBouncer has waiting clients"
+          description: "{{ $value }} clients waiting for connections on {{ $labels.database }}"
+
+  - name: keycloak_alerts
+    interval: 30s
+    rules:
+      # Keycloak high response time
+      - alert: KeycloakHighResponseTime
+        expr: histogram_quantile(0.95, rate(http_server_requests_seconds_bucket{job="keycloak"}[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+          component: keycloak
+        annotations:
+          summary: "Keycloak high response time"
+          description: "95th percentile response time is {{ $value }}s"
+
+      # Keycloak error rate
+      - alert: KeycloakHighErrorRate
+        expr: rate(http_server_requests_seconds_count{job="keycloak",status=~"5.."}[5m]) > 10
+        for: 2m
+        labels:
+          severity: critical
+          component: keycloak
+        annotations:
+          summary: "Keycloak high error rate"
+          description: "{{ $value }} errors/sec on Keycloak"
+
+      # Keycloak JVM memory
+      - alert: KeycloakHighMemoryUsage
+        expr: (jvm_memory_used_bytes{job="keycloak"} / jvm_memory_max_bytes{job="keycloak"}) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          component: keycloak
+        annotations:
+          summary: "Keycloak high memory usage"
+          description: "Keycloak JVM memory usage is {{ $value | humanizePercentage }}"
+
+  - name: fhir_alerts
+    interval: 30s
+    rules:
+      # FHIR server high response time
+      - alert: FHIRHighResponseTime
+        expr: histogram_quantile(0.95, rate(http_server_requests_seconds_bucket{job="ibm-fhir"}[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+          component: fhir
+        annotations:
+          summary: "FHIR server high response time"
+          description: "95th percentile response time is {{ $value }}s"
+
+      # FHIR server error rate
+      - alert: FHIRHighErrorRate
+        expr: rate(http_server_requests_seconds_count{job="ibm-fhir",status=~"5.."}[5m]) > 5
+        for: 2m
+        labels:
+          severity: critical
+          component: fhir
+        annotations:
+          summary: "FHIR server high error rate"
+          description: "{{ $value }} errors/sec on FHIR server"
+
+      # FHIR JVM memory
+      - alert: FHIRHighMemoryUsage
+        expr: (jvm_memory_used_bytes{job="ibm-fhir"} / jvm_memory_max_bytes{job="ibm-fhir"}) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          component: fhir
+        annotations:
+          summary: "FHIR server high memory usage"
+          description: "FHIR JVM memory usage is {{ $value | humanizePercentage }}"
+
+  - name: sync_alerts
+    interval: 30s
+    rules:
+      # Sync lag
+      - alert: SyncServiceLag
+        expr: sync_service_lag_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+          component: sync
+        annotations:
+          summary: "Sync service lag detected"
+          description: "Sync lag is {{ $value }} seconds"
+
+      # Sync failures
+      - alert: SyncServiceFailures
+        expr: rate(sync_service_errors_total[5m]) > 1
+        for: 2m
+        labels:
+          severity: critical
+          component: sync
+        annotations:
+          summary: "Sync service failures"
+          description: "{{ $value }} sync failures/sec"
+
+  - name: system_alerts
+    interval: 30s
+    rules:
+      # Service down
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "Service {{ $labels.job }} on {{ $labels.instance }} is down"
+
+      # High CPU
+      - alert: HighCPUUsage
+        expr: (100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)) > 85
+        for: 10m
+        labels:
+          severity: warning
+          component: system
+        annotations:
+          summary: "High CPU usage on {{ $labels.instance }}"
+          description: "CPU usage is {{ $value | humanizePercentage }}"
+
+      # High memory
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          component: system
+        annotations:
+          summary: "High memory usage on {{ $labels.instance }}"
+          description: "Memory usage is {{ $value | humanizePercentage }}"
+
+      # Disk I/O wait
+      - alert: HighIOWait
+        expr: rate(node_cpu_seconds_total{mode="iowait"}[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          component: system
+        annotations:
+          summary: "High I/O wait on {{ $labels.instance }}"
+          description: "I/O wait is {{ $value | humanizePercentage }}"

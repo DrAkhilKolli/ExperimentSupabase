@@ -1,0 +1,266 @@
+{
+    "realm": "clini",
+    "enabled": true,
+    "displayName": "CliniVault Realm",
+    "sslRequired": "none",
+    "registrationAllowed": true,
+    "registrationEmailAsUsername": true,
+    "rememberMe": true,
+    "resetPasswordAllowed": true,
+    "verifyEmail": true,
+    "loginWithEmailAllowed": true,
+    "bruteForceProtected": true,
+    "clients": [
+        {
+            "clientId": "frontend-app",
+            "name": "CliniVault Frontend",
+            "rootUrl": "http://localhost:3000",
+            "adminUrl": "http://localhost:3000",
+            "baseUrl": "/",
+            "redirectUris": [
+                "http://localhost:3000/*"
+            ],
+            "webOrigins": [
+                "http://localhost:3000"
+            ],
+            "protocol": "openid-connect",
+            "publicClient": true,
+            "standardFlowEnabled": true,
+            "implicitFlowEnabled": false,
+            "directAccessGrantsEnabled": true,
+            "serviceAccountsEnabled": false,
+            "authorizationServicesEnabled": false,
+            "attributes": {
+                "pkce.code.challenge.method": "S256",
+                "access.token.lifespan": "900",
+                "refresh.token.max.reuse": "0"
+            },
+            "defaultClientScopes": [
+                "openid",
+                "profile",
+                "email",
+                "roles",
+                "offline_access",
+                "smart-on-fhir"
+            ]
+        },
+        {
+            "clientId": "fhir-mcp",
+            "name": "FHIR-MCP Backend",
+            "protocol": "openid-connect",
+            "publicClient": false,
+            "serviceAccountsEnabled": true,
+            "standardFlowEnabled": false,
+            "directAccessGrantsEnabled": true,
+            "clientAuthenticatorType": "client-secret",
+            "secret": "fhir-mcp-secret",
+            "attributes": {
+                "access.token.lifespan": "1800",
+                "use.refresh.tokens": "true"
+            },
+            "defaultClientScopes": [
+                "openid",
+                "profile",
+                "email",
+                "roles",
+                "smart-on-fhir"
+            ],
+            "redirectUris": [
+                "http://localhost:8000/*"
+            ]
+        },
+        {
+            "clientId": "ibm-fhir",
+            "name": "IBM FHIR Server",
+            "protocol": "openid-connect",
+            "publicClient": false,
+            "serviceAccountsEnabled": true,
+            "standardFlowEnabled": false,
+            "directAccessGrantsEnabled": false,
+            "clientAuthenticatorType": "client-secret",
+            "secret": "ibm-fhir-secret",
+            "redirectUris": [
+                "http://localhost:9443/*"
+            ],
+            "attributes": {
+                "access.token.lifespan": "1800"
+            },
+            "defaultClientScopes": [
+                "openid",
+                "profile",
+                "email",
+                "roles",
+                "smart-on-fhir"
+            ]
+        }
+    ],
+    "clientScopes": [
+        {
+            "name": "roles",
+            "description": "Realm roles exposed in JWT",
+            "protocol": "openid-connect",
+            "attributes": {
+                "include.in.token.scope": "true",
+                "display.on.consent.screen": "false"
+            },
+            "protocolMappers": [
+                {
+                    "name": "realm roles",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-usermodel-realm-role-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "multivalued": "true",
+                        "userinfo.token.claim": "true",
+                        "id.token.claim": "true",
+                        "access.token.claim": "true",
+                        "claim.name": "realm_access.roles",
+                        "jsonType.label": "String"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "smart-on-fhir",
+            "description": "SMART on FHIR scopes for healthcare apps",
+            "protocol": "openid-connect",
+            "attributes": {
+                "include.in.token.scope": "true",
+                "display.on.consent.screen": "true"
+            },
+            "protocolMappers": [
+                {
+                    "name": "SMART launch context",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-usermodel-attribute-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "launch_context",
+                        "claim.name": "launch_context",
+                        "jsonType.label": "String",
+                        "id.token.claim": "true",
+                        "access.token.claim": "true"
+                    }
+                },
+                {
+                    "name": "FHIR patient",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-usermodel-attribute-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "fhir_patient",
+                        "claim.name": "fhir_patient",
+                        "jsonType.label": "String",
+                        "id.token.claim": "true",
+                        "access.token.claim": "true"
+                    }
+                },
+                {
+                    "name": "FHIR scopes",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-hardcoded-claim-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "claim.name": "scope",
+                        "claim.value": "openid profile fhirUser launch patient/*.read user/*.read user/*.write"
+                    }
+                }
+            ]
+        }
+    ],
+    "roles": {
+        "realm": [
+            {
+                "name": "doctor"
+            },
+            {
+                "name": "nurse"
+            },
+            {
+                "name": "patient"
+            },
+            {
+                "name": "admin"
+            }
+        ]
+    },
+    "users": [
+        {
+            "username": "doctor1",
+            "enabled": true,
+            "emailVerified": true,
+            "firstName": "John",
+            "lastName": "Doe",
+            "email": "doctor1@clini.local",
+            "credentials": [
+                {
+                    "type": "password",
+                    "value": "doctor123",
+                    "temporary": false
+                }
+            ],
+            "realmRoles": [
+                "doctor"
+            ]
+        },
+        {
+            "username": "nurse1",
+            "enabled": true,
+            "emailVerified": true,
+            "firstName": "Jane",
+            "lastName": "Smith",
+            "email": "nurse1@clini.local",
+            "credentials": [
+                {
+                    "type": "password",
+                    "value": "nurse123",
+                    "temporary": false
+                }
+            ],
+            "realmRoles": [
+                "nurse"
+            ]
+        },
+        {
+            "username": "patient1",
+            "enabled": true,
+            "emailVerified": true,
+            "firstName": "Alice",
+            "lastName": "Patient",
+            "email": "patient1@clini.local",
+            "credentials": [
+                {
+                    "type": "password",
+                    "value": "patient123",
+                    "temporary": false
+                }
+            ],
+            "realmRoles": [
+                "patient"
+            ],
+            "attributes": {
+                "fhir_patient": [
+                    "Patient/example-patient-1"
+                ]
+            }
+        },
+        {
+            "username": "admin",
+            "enabled": true,
+            "emailVerified": true,
+            "firstName": "Admin",
+            "lastName": "User",
+            "email": "admin@clini.local",
+            "credentials": [
+                {
+                    "type": "password",
+                    "value": "admin123",
+                    "temporary": false
+                }
+            ],
+            "realmRoles": [
+                "admin"
+            ]
+        }
+    ]
+}

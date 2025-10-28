@@ -1,0 +1,147 @@
+{
+    "fhirServer": {
+        "core": {
+            "tenantIdHeaderName": "X-FHIR-TENANT-ID",
+            "datastoreIdHeaderName": "X-FHIR-DSID",
+            "originalRequestUriHeaderName": "X-FHIR-FORWARDED-URL",
+            "defaultPrettyPrint": false,
+            "checkReferenceTypes": true
+        },
+        "security": {
+            "oauth": {
+                "enabled": true,
+                "provider": {
+                    "url": "http://keycloak:8080/realms/clini",
+                    "introspect": "http://keycloak:8080/realms/clini/protocol/openid-connect/token/introspect",
+                    "jwks": "http://keycloak:8080/realms/clini/protocol/openid-connect/certs"
+                },
+                "clientId": "ibm-fhir",
+                "clientSecret": "ibm-fhir-secret",
+                "smart": {
+                    "enabled": true,
+                    "scopes": [
+                        "openid",
+                        "profile",
+                        "email",
+                        "launch",
+                        "patient/*.read",
+                        "patient/*.write",
+                        "user/*.read",
+                        "user/*.write",
+                        "fhirUser"
+                    ]
+                }
+            },
+            "cors": {
+                "enabled": true,
+                "allowedOrigins": [
+                    "http://localhost:3000",
+                    "http://localhost:8000"
+                ],
+                "allowedMethods": [
+                    "GET",
+                    "POST",
+                    "PUT",
+                    "DELETE",
+                    "OPTIONS",
+                    "PATCH"
+                ],
+                "allowedHeaders": [
+                    "Authorization",
+                    "Content-Type",
+                    "X-FHIR-TENANT-ID",
+                    "X-FHIR-DSID"
+                ]
+            }
+        },
+        "persistence": {
+            "datasources": {
+                "default": {
+                    "type": "postgresql",
+                    "connectionProperties": {
+                        "serverName": "supabase-db",
+                        "portNumber": 5432,
+                        "databaseName": "postgres",
+                        "currentSchema": "fhir",
+                        "user": "fhir_user",
+                        "password": "secret",
+                        "sslConnection": false
+                    }
+                }
+            }
+        },
+        "audit": {
+            "serviceClassName": "org.linuxforhealth.fhir.audit.impl.NopService",
+            "enabled": false
+        },
+        "notifications": {
+            "kafka": {
+                "enabled": false
+            }
+        },
+        "resources": {
+            "open": true,
+            "Patient": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "update",
+                    "delete",
+                    "search",
+                    "history"
+                ],
+                "searchParameters": {
+                    "name": "string",
+                    "birthdate": "date",
+                    "gender": "token",
+                    "identifier": "token"
+                }
+            },
+            "Observation": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "update",
+                    "delete",
+                    "search",
+                    "history"
+                ]
+            },
+            "Condition": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "update",
+                    "delete",
+                    "search",
+                    "history"
+                ]
+            },
+            "MedicationRequest": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "update",
+                    "delete",
+                    "search",
+                    "history"
+                ]
+            },
+            "Encounter": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "update",
+                    "delete",
+                    "search",
+                    "history"
+                ]
+            }
+        }
+    }
+}

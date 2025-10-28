@@ -1,0 +1,409 @@
+# CliniVault Multi-Project Architecture
+# Separate Supabase projects for independent scaling
+
+version: "3.9"
+
+networks:
+  clinivault-network:
+    driver: bridge
+
+volumes:
+  postgres-keycloak-data:
+  postgres-fhir-data:
+  postgres-app-data:
+  postgres-analytics-data:
+
+
+services:
+  # ============================================================================
+  # SUPABASE PROJECT 1: Keycloak Authentication
+  # ============================================================================
+
+  supabase-keycloak-db:
+    container_name: supabase-keycloak-db
+    image: supabase/postgres:15.6.0.118
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_HOST: supabase-keycloak-db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak_postgres_pass}
+      # Optimized for auth workload
+      POSTGRES_SHARED_BUFFERS: 256MB
+      POSTGRES_EFFECTIVE_CACHE_SIZE: 1GB
+      POSTGRES_MAX_CONNECTIONS: 200
+    volumes:
+      - postgres-keycloak-data:/var/lib/postgresql/data
+      - ./init-keycloak-db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - clinivault-network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=logical"
+      - "-c"
+      - "max_wal_senders=10"
+      - "-c"
+      - "max_replication_slots=10"
+
+  keycloak:
+    container_name: keycloak
+    image: quay.io/keycloak/keycloak:25.0
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://supabase-keycloak-db:5432/postgres
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak_postgres_pass}
+      KC_HOSTNAME: localhost
+      KC_HOSTNAME_PORT: 8080
+      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_STRICT_HTTPS: "false"
+      KC_HTTP_ENABLED: "true"
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+    volumes:
+      - ./keycloak-realms:/opt/keycloak/data/import:ro
+    command:
+      - "start-dev"
+      - "--import-realm"
+    depends_on:
+      supabase-keycloak-db:
+        condition: service_healthy
+    networks:
+      - clinivault-network
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/health/ready" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ============================================================================
+  # SUPABASE PROJECT 2: FHIR Healthcare Data
+  # ============================================================================
+
+  supabase-fhir-db:
+    container_name: supabase-fhir-db
+    image: supabase/postgres:15.6.0.118
+    restart: unless-stopped
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_HOST: supabase-fhir-db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${FHIR_DB_PASSWORD:-fhir_postgres_pass}
+      # Optimized for healthcare data
+      POSTGRES_SHARED_BUFFERS: 512MB
+      POSTGRES_EFFECTIVE_CACHE_SIZE: 2GB
+      POSTGRES_MAX_CONNECTIONS: 150
+      POSTGRES_WORK_MEM: 16MB
+    volumes:
+      - postgres-fhir-data:/var/lib/postgresql/data
+      - ./init-fhir-db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - clinivault-network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=logical"
+      - "-c"
+      - "max_wal_senders=10"
+
+  ibm-fhir:
+    container_name: ibm-fhir
+    image: ibmcom/ibm-fhir-server:latest
+    restart: unless-stopped
+    ports:
+      - "9443:9443"
+    environment:
+      BOOTSTRAP_DB: "true"
+      FHIR_SERVER_DATASOURCE_TYPE: postgres
+      FHIR_SERVER_DATASOURCE_HOST: supabase-fhir-db
+      FHIR_SERVER_DATASOURCE_PORT: 5432
+      FHIR_SERVER_DATASOURCE_DATABASE: postgres
+      FHIR_SERVER_DATASOURCE_USER: postgres
+      FHIR_SERVER_DATASOURCE_PASSWORD: ${FHIR_DB_PASSWORD:-fhir_postgres_pass}
+      FHIR_SERVER_OAUTH_ENABLED: "true"
+      FHIR_SERVER_OAUTH_PROVIDER_URL: http://keycloak:8080/realms/clini
+    depends_on:
+      supabase-fhir-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    networks:
+      - clinivault-network
+    healthcheck:
+      test: [ "CMD", "curl", "-k", "-f", "https://localhost:9443/fhir-server/api/v4/metadata" ]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+
+  postgrest-fhir:
+    container_name: postgrest-fhir
+    image: postgrest/postgrest:v11.2.0
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      PGRST_DB_URI: postgresql://authenticator:${FHIR_AUTHENTICATOR_PASSWORD:-fhir_auth_pass}@supabase-fhir-db:5432/postgres
+      PGRST_DB_SCHEMAS: public,fhir
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${KEYCLOAK_JWT_SECRET}
+      PGRST_OPENAPI_SERVER_PROXY_URI: http://localhost:3001
+    depends_on:
+      supabase-fhir-db:
+        condition: service_healthy
+    networks:
+      - clinivault-network
+
+  # ============================================================================
+  # SUPABASE PROJECT 3: Application Data + AI
+  # ============================================================================
+
+  supabase-app-db:
+    container_name: supabase-app-db
+    image: supabase/postgres:15.6.0.118
+    restart: unless-stopped
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_HOST: supabase-app-db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:-app_postgres_pass}
+      # Optimized for mixed workload
+      POSTGRES_SHARED_BUFFERS: 512MB
+      POSTGRES_EFFECTIVE_CACHE_SIZE: 2GB
+      POSTGRES_MAX_CONNECTIONS: 200
+      POSTGRES_WORK_MEM: 8MB
+      # Enable vector extension for AI
+      POSTGRES_EXTENSIONS: vector,pg_cron,pg_net
+    volumes:
+      - postgres-app-data:/var/lib/postgresql/data
+      - ./init-app-db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - clinivault-network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=logical"
+      - "-c"
+      - "shared_preload_libraries=vector,pg_cron,pg_net"
+
+  postgrest-app:
+    container_name: postgrest-app
+    image: postgrest/postgrest:v11.2.0
+    restart: unless-stopped
+    ports:
+      - "3002:3000"
+    environment:
+      PGRST_DB_URI: postgresql://authenticator:${APP_AUTHENTICATOR_PASSWORD:-app_auth_pass}@supabase-app-db:5432/postgres
+      PGRST_DB_SCHEMAS: public,profiles,features
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${KEYCLOAK_JWT_SECRET}
+      PGRST_OPENAPI_SERVER_PROXY_URI: http://localhost:3002
+    depends_on:
+      supabase-app-db:
+        condition: service_healthy
+    networks:
+      - clinivault-network
+
+  # ============================================================================
+  # SUPABASE PROJECT 4: Analytics (Optional)
+  # ============================================================================
+
+  supabase-analytics-db:
+    container_name: supabase-analytics-db
+    image: supabase/postgres:15.6.0.118
+    restart: unless-stopped
+    ports:
+      - "5435:5432"
+    environment:
+      POSTGRES_HOST: supabase-analytics-db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ANALYTICS_DB_PASSWORD:-analytics_postgres_pass}
+      # Optimized for OLAP
+      POSTGRES_SHARED_BUFFERS: 1GB
+      POSTGRES_EFFECTIVE_CACHE_SIZE: 4GB
+      POSTGRES_MAX_CONNECTIONS: 100
+      POSTGRES_WORK_MEM: 64MB
+      POSTGRES_MAINTENANCE_WORK_MEM: 512MB
+    volumes:
+      - postgres-analytics-data:/var/lib/postgresql/data
+      - ./init-analytics-db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - clinivault-network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command:
+      - "postgres"
+      - "-c"
+      - "max_parallel_workers_per_gather=4"
+      - "-c"
+      - "max_parallel_workers=8"
+
+  # ============================================================================
+  # Cross-Project Sync Service
+  # ============================================================================
+
+  cross-project-sync:
+    container_name: cross-project-sync
+    build:
+      context: ./cross-project-sync
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8002:8000"
+    environment:
+      # Source databases
+      KEYCLOAK_DB_URL: postgresql://postgres:${KEYCLOAK_DB_PASSWORD:-keycloak_postgres_pass}@supabase-keycloak-db:5432/postgres
+      FHIR_DB_URL: postgresql://postgres:${FHIR_DB_PASSWORD:-fhir_postgres_pass}@supabase-fhir-db:5432/postgres
+      APP_DB_URL: postgresql://postgres:${APP_DB_PASSWORD:-app_postgres_pass}@supabase-app-db:5432/postgres
+      ANALYTICS_DB_URL: postgresql://postgres:${ANALYTICS_DB_PASSWORD:-analytics_postgres_pass}@supabase-analytics-db:5432/postgres
+
+      # Sync configuration
+      SYNC_INTERVAL: 300 # 5 minutes
+      ENABLE_REALTIME_SYNC: "true"
+      WEBHOOK_SECRET: ${SYNC_WEBHOOK_SECRET:-sync_secret}
+
+      # Keycloak integration
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: clini
+    depends_on:
+      supabase-keycloak-db:
+        condition: service_healthy
+      supabase-fhir-db:
+        condition: service_healthy
+      supabase-app-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    networks:
+      - clinivault-network
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================================================
+  # FHIR-MCP Service
+  # ============================================================================
+
+  fhir-mcp:
+    container_name: fhir-mcp
+    build:
+      context: ../FHIR-MCP
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8003:8000"
+    environment:
+      FHIR_SERVER_URL: https://ibm-fhir:9443/fhir-server/api/v4
+      KEYCLOAK_URL: http://keycloak:8080/realms/clini
+      DATABASE_URL: postgresql://postgres:${APP_DB_PASSWORD:-app_postgres_pass}@supabase-app-db:5432/postgres
+      MCP_SCHEMA: mcp
+    depends_on:
+      ibm-fhir:
+        condition: service_healthy
+      supabase-app-db:
+        condition: service_healthy
+    networks:
+      - clinivault-network
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================================================
+  # API Gateway (Kong)
+  # ============================================================================
+
+  kong:
+    container_name: kong
+    image: kong:3.4-alpine
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+      - "8443:8443"
+      - "8001:8001"
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong/kong.yml
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+    volumes:
+      - ./kong/kong-multi-project.yml:/kong/kong.yml:ro
+    networks:
+      - clinivault-network
+    healthcheck:
+      test: [ "CMD", "kong", "health" ]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # ============================================================================
+  # Frontend
+  # ============================================================================
+
+  frontend:
+    container_name: frontend
+    build:
+      context: ../CliniDeskUI-main
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_KEYCLOAK_URL: http://localhost:8080
+      VITE_KEYCLOAK_REALM: clini
+      VITE_KEYCLOAK_CLIENT_ID: frontend-app
+      VITE_API_GATEWAY_URL: http://localhost:8000
+      VITE_FHIR_API_URL: http://localhost:3001
+      VITE_APP_API_URL: http://localhost:3002
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      kong:
+        condition: service_healthy
+    networks:
+      - clinivault-network
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:5173" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
