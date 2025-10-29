@@ -48,6 +48,9 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO fhir_mcp_user;
 -- Switch to postgres database for Supabase setup
 \c postgres;
 
+-- Initialize storage schema and buckets
+\i /docker-entrypoint-initdb.d/init-storage-buckets.sql
+
 -- Create Supabase required roles
 CREATE ROLE anon NOLOGIN NOINHERIT;
 CREATE ROLE authenticated NOLOGIN NOINHERIT;

@@ -94,6 +94,16 @@ except ImportError as e:
 except Exception as e:
     logger.error(f"Failed to load FHIR Webhook router: {e}")
 
+# Include Storage router
+try:
+    from .routers.storage import router as storage_router
+    app.include_router(storage_router, prefix=config.settings.API_PREFIX)
+    logger.info("Storage endpoints enabled at /api/v1/storage")
+except ImportError as e:
+    logger.warning(f"Storage router not available: {e}")
+except Exception as e:
+    logger.error(f"Failed to load Storage router: {e}")
+
 
 # Startup event to initialize FHIR subscriptions
 @app.on_event("startup")

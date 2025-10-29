@@ -7,6 +7,7 @@ volumes:
   supabase-storage-data:
   fhir-mcp-bulk:
   fhir-mcp-logs:
+  minio-data:
 
 
 services:
@@ -111,12 +112,25 @@ services:
       POSTGREST_URL: http://supabase-rest:3000
       PGRST_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
       DATABASE_URL: postgresql://supabase_storage_admin:devpassword123@supabase-db:5432/postgres
-      FILE_SIZE_LIMIT: 52428800
-      STORAGE_BACKEND: file
-      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      FILE_SIZE_LIMIT: 104857600
+      # S3 Configuration (MinIO for local dev)
+      STORAGE_BACKEND: s3
+      STORAGE_S3_ENDPOINT: http://minio:9000
+      STORAGE_S3_REGION: us-east-1
+      STORAGE_S3_BUCKET: clinivault-storage
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_DEFAULT_REGION: us-east-1
+      # For production, use real AWS S3:
+      # STORAGE_BACKEND: s3
+      # STORAGE_S3_ENDPOINT: https://s3.amazonaws.com
+      # STORAGE_S3_REGION: ${AWS_REGION}
+      # STORAGE_S3_BUCKET: ${AWS_S3_BUCKET}
+      # AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      # AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       TENANT_ID: stub
-      REGION: stub
-      GLOBAL_S3_BUCKET: stub
+      REGION: us-east-1
+      GLOBAL_S3_BUCKET: clinivault-storage
     volumes:
       - supabase-storage-data:/var/lib/storage
     networks:
@@ -126,6 +140,8 @@ services:
         condition: service_healthy
       supabase-rest:
         condition: service_started
+      minio:
+        condition: service_healthy
 
   # GoTrue Auth
   supabase-auth:
@@ -195,6 +211,42 @@ services:
   # ============================================================================
   # STEP 2: Keycloak - Identity & Access Management (Uses Supabase DB)
   # ============================================================================
+
+  # MinIO - S3-Compatible Object Storage (Local Development)
+  # For production, replace with AWS S3 configuration
+  minio:
+    container_name: minio
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_DOMAIN: minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    networks:
+      - clinivault
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:9000/minio/health/live" ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # MinIO Client - Setup buckets and policies
+  minio-setup:
+    container_name: minio-setup
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    networks:
+      - clinivault
+    entrypoint: >
+      /bin/sh -c " echo 'Waiting for MinIO...'; sleep 10; /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin; /usr/bin/mc mb myminio/clinivault-storage --ignore-existing; /usr/bin/mc anonymous set download myminio/clinivault-storage; /usr/bin/mc ilm add --expiry-days 90 --prefix 'temp/' myminio/clinivault-storage; echo 'MinIO setup complete'; exit 0; "
 
   keycloak:
     container_name: keycloak
@@ -425,6 +477,19 @@ services:
       CONTEXT_STORE_ECHO: "false"
       CONTEXT_CACHE_TTL_SECONDS: 300
 
+      # Supabase Storage Integration
+      SUPABASE_URL: http://supabase-kong:8000
+      SUPABASE_SERVICE_ROLE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU
+      SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0
+
+      # Storage Configuration (S3/MinIO)
+      STORAGE_BACKEND: s3
+      STORAGE_S3_ENDPOINT: http://minio:9000
+      STORAGE_S3_BUCKET: clinivault-storage
+      STORAGE_S3_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+
       # API Configuration
       API_TITLE: CliniVault FHIR-MCP Server
       API_DESCRIPTION: FHIR Model Context Protocol Server for CliniVault
@@ -492,4 +557,8 @@ services:
       keycloak:
         condition: service_healthy
       fhir-server:
+        condition: service_started
+      minio:
+        condition: service_healthy
+      supabase-storage:
         condition: service_started
