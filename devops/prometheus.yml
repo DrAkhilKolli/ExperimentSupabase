@@ -1,0 +1,167 @@
+# Prometheus Configuration for CliniVault Platform
+# Monitors all services including FHIR, MCP, Supabase, Keycloak, and storage
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'clinivault-dev'
+    environment: 'development'
+
+# Alertmanager configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - 'alertmanager:9093'
+
+# Load rules once and periodically evaluate them
+rule_files:
+  - '/etc/prometheus/alert_rules.yml'
+
+# Scrape configurations
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          service: 'prometheus'
+          component: 'monitoring'
+
+  # Node Exporter - Host metrics (CPU, memory, disk, network)
+  - job_name: 'node-exporter'
+    static_configs:
+      - targets: ['node-exporter:9100']
+        labels:
+          service: 'node-exporter'
+          component: 'infrastructure'
+
+  # cAdvisor - Container metrics
+  - job_name: 'cadvisor'
+    static_configs:
+      - targets: ['cadvisor:8080']
+        labels:
+          service: 'cadvisor'
+          component: 'containers'
+    metric_relabel_configs:
+      # Keep only relevant container metrics
+      - source_labels: [__name__]
+        regex: 'container_(cpu_usage_seconds_total|memory_usage_bytes|network_receive_bytes_total|network_transmit_bytes_total|fs_usage_bytes)'
+        action: keep
+
+  # PostgreSQL (Supabase DB) - Database metrics
+  - job_name: 'postgres'
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+        labels:
+          service: 'postgres'
+          component: 'database'
+          database: 'supabase'
+
+  # FHIR Server (HAPI FHIR) - Application metrics
+  - job_name: 'fhir-server'
+    metrics_path: '/fhir/actuator/prometheus'
+    static_configs:
+      - targets: ['fhir-server:8080']
+        labels:
+          service: 'fhir-server'
+          component: 'fhir'
+          tier: 'backend'
+    scrape_interval: 30s
+
+  # FHIR-MCP Server - MCP and API metrics
+  - job_name: 'fhir-mcp'
+    metrics_path: '/api/v1/metrics'
+    static_configs:
+      - targets: ['fhir-mcp:8080']
+        labels:
+          service: 'fhir-mcp'
+          component: 'mcp'
+          tier: 'backend'
+    scrape_interval: 15s
+
+  # Keycloak - Identity and Access Management metrics
+  - job_name: 'keycloak'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['keycloak:8080']
+        labels:
+          service: 'keycloak'
+          component: 'iam'
+          tier: 'security'
+    scrape_interval: 30s
+
+  # MinIO - S3 Storage metrics
+  - job_name: 'minio'
+    metrics_path: '/minio/v2/metrics/cluster'
+    scheme: http
+    static_configs:
+      - targets: ['minio:9000']
+        labels:
+          service: 'minio'
+          component: 'storage'
+          tier: 'storage'
+    scrape_interval: 30s
+
+  # Kong API Gateway - Gateway metrics
+  - job_name: 'kong'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['supabase-kong:8001']
+        labels:
+          service: 'kong'
+          component: 'api-gateway'
+          tier: 'edge'
+    scrape_interval: 30s
+
+  # Supabase Storage - Storage API metrics
+  - job_name: 'supabase-storage'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['supabase-storage:5000']
+        labels:
+          service: 'supabase-storage'
+          component: 'storage-api'
+          tier: 'backend'
+    scrape_interval: 30s
+
+  # Supabase Auth (GoTrue) - Authentication metrics
+  - job_name: 'supabase-auth'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['supabase-auth:9999']
+        labels:
+          service: 'supabase-auth'
+          component: 'auth'
+          tier: 'security'
+    scrape_interval: 30s
+
+  # Supabase Realtime - WebSocket metrics
+  - job_name: 'supabase-realtime'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['supabase-realtime:4000']
+        labels:
+          service: 'supabase-realtime'
+          component: 'realtime'
+          tier: 'backend'
+    scrape_interval: 30s
+
+  # PostgREST - REST API metrics
+  - job_name: 'postgrest'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['supabase-rest:3000']
+        labels:
+          service: 'postgrest'
+          component: 'rest-api'
+          tier: 'backend'
+    scrape_interval: 30s
+
+# Remote write configuration (for long-term storage in production)
+# remote_write:
+#   - url: "https://prometheus-prod.clinivault.com/api/v1/write"
+#     basic_auth:
+#       username: "clinivault"
+#       password: "${PROMETHEUS_REMOTE_WRITE_PASSWORD}"

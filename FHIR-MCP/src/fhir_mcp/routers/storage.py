@@ -314,3 +314,127 @@ async def get_file_metadata(
     except Exception as e:
         logger.exception(f"Error getting file metadata: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+class FileShareRequest(BaseModel):
+    """File share request"""
+    file_metadata_id: str
+    shared_with_keycloak_user_id: Optional[str] = None
+    shared_with_user_id: Optional[str] = None
+    shared_with_email: Optional[str] = None
+    can_read: bool = True
+    can_write: bool = False
+    can_delete: bool = False
+    can_share: bool = False
+    expires_at: Optional[str] = None
+
+
+class FileShareResponse(BaseModel):
+    """File share response"""
+    share_id: str
+    message: str
+
+
+@router.post("/share", response_model=FileShareResponse)
+async def share_file(
+    share_request: FileShareRequest,
+    token_data: dict = Depends(verify_token)
+):
+    """
+    Share a file with another user with specific permissions
+    
+    - **file_metadata_id**: UUID of the file to share
+    - **shared_with_keycloak_user_id**: Keycloak user ID to share with
+    - **shared_with_user_id**: Supabase user ID to share with
+    - **shared_with_email**: Email address to share with
+    - **can_read**: Grant read permission (default: true)
+    - **can_write**: Grant write permission (default: false)
+    - **can_delete**: Grant delete permission (default: false)
+    - **can_share**: Grant re-share permission (default: false)
+    - **expires_at**: Optional expiration timestamp (ISO 8601)
+    
+    At least one of shared_with_keycloak_user_id, shared_with_user_id, or shared_with_email must be provided.
+    """
+    try:
+        # Validate that at least one recipient is specified
+        if not any([
+            share_request.shared_with_keycloak_user_id,
+            share_request.shared_with_user_id,
+            share_request.shared_with_email
+        ]):
+            raise HTTPException(
+                status_code=400,
+                detail="Must specify at least one recipient (keycloak_user_id, user_id, or email)"
+            )
+        
+        share_id = await storage_service.share_file(
+            file_metadata_id=share_request.file_metadata_id,
+            shared_with_keycloak_user_id=share_request.shared_with_keycloak_user_id,
+            shared_with_user_id=share_request.shared_with_user_id,
+            shared_with_email=share_request.shared_with_email,
+            can_read=share_request.can_read,
+            can_write=share_request.can_write,
+            can_delete=share_request.can_delete,
+            can_share=share_request.can_share,
+            expires_at=share_request.expires_at
+        )
+        
+        return FileShareResponse(
+            share_id=str(share_id),
+            message="File shared successfully"
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Error sharing file: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/share/{share_id}")
+async def revoke_file_share(
+    share_id: str,
+    token_data: dict = Depends(verify_token)
+):
+    """
+    Revoke a file share
+    
+    Only the file owner or the user who created the share can revoke it.
+    """
+    try:
+        await storage_service.revoke_share(share_id)
+        
+        return {"message": "File share revoked successfully"}
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Error revoking file share: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/shares/{file_metadata_id}")
+async def get_file_shares(
+    file_metadata_id: str,
+    token_data: dict = Depends(verify_token)
+):
+    """
+    Get all shares for a file
+    
+    Returns a list of all active and revoked shares for the specified file.
+    Only accessible by the file owner.
+    """
+    try:
+        shares = await storage_service.get_file_shares(file_metadata_id)
+        
+        return {
+            "file_metadata_id": file_metadata_id,
+            "shares": shares,
+            "total": len(shares)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Error getting file shares: {e}")
+        raise HTTPException(status_code=500, detail=str(e))

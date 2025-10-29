@@ -171,6 +171,30 @@ async def health_check(request: Request):
         "version": config.settings.API_VERSION,
     }
 
+
+# Metrics endpoint for Prometheus
+@app.get(f"{config.settings.API_PREFIX}/metrics")
+async def metrics(request: Request):
+    """
+    Prometheus metrics endpoint.
+    Returns metrics in Prometheus text format.
+    """
+    from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
+    from starlette.responses import Response
+    
+    # Return Prometheus metrics
+    try:
+        metrics_output = generate_latest()
+        return Response(content=metrics_output, media_type=CONTENT_TYPE_LATEST)
+    except Exception as e:
+        logger.error(f"Error generating metrics: {e}")
+        # Return basic metrics if prometheus_client fails
+        return Response(
+            content="# HELP fhir_mcp_up Service is up\n# TYPE fhir_mcp_up gauge\nfhir_mcp_up 1\n",
+            media_type="text/plain"
+        )
+
+
 # Version endpoint
 
 @app.get(f"{config.settings.API_PREFIX}/version")

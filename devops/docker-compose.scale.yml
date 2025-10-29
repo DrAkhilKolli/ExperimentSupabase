@@ -1,0 +1,128 @@
+# Docker Compose Auto-scaling Configuration for CliniVault Platform
+# This configuration enables horizontal scaling for production deployments
+# Use with: docker-compose -f docker-compose.yml -f docker-compose.scale.yml up --scale <service>=<replicas>
+
+version: '3.8'
+
+services:
+  # ============================================================================
+  # Scalable Application Services
+  # ============================================================================
+
+  # FHIR-MCP Server - Scalable to handle increased load
+  fhir-mcp:
+    deploy:
+      mode: replicated
+      replicas: 3
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4G
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 120s
+      update_config:
+        parallelism: 1
+        delay: 10s
+        failure_action: rollback
+        order: start-first
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/api/v1/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  # Supabase Storage - Scalable storage API
+  supabase-storage:
+    deploy:
+      mode: replicated
+      replicas: 2
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2G
+        reservations:
+          cpus: '0.25'
+          memory: 512M
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
+  # PostgREST - Scalable REST API
+  supabase-rest:
+    deploy:
+      mode: replicated
+      replicas: 2
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
+  # Supabase Realtime - Scalable WebSocket server
+  supabase-realtime:
+    deploy:
+      mode: replicated
+      replicas: 2
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2G
+        reservations:
+          cpus: '0.25'
+          memory: 512M
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
+  # Edge Functions - Scalable serverless functions
+  supabase-functions:
+    deploy:
+      mode: replicated
+      replicas: 3
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
+  # ============================================================================
+  # Load Balancer - HAProxy for service distribution
+  # ============================================================================
+
+  haproxy:
+    container_name: haproxy-lb
+    image: haproxy:latest
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8404:8404" # Stats page
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks:
+      - clinivault
+    depends_on:
+      - fhir-mcp
+      - supabase-rest
+      - supabase-storage

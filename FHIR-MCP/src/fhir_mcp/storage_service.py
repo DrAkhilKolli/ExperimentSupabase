@@ -31,12 +31,12 @@ class StorageService:
         self.storage_url = f"{self.supabase_url}/storage/v1"
         self.rest_url = f"{self.supabase_url}/rest/v1"
         
-        # Default buckets
+        # Default buckets (application-based)
         self.buckets = {
-            "fhir-documents": "fhir-documents",
-            "patient-attachments": "patient-attachments", 
-            "clinical-images": "clinical-images",
-            "reports": "reports"
+            "fhir-server": "fhir-server",
+            "fhir-mcp": "fhir-mcp",
+            "frontend-app": "frontend-app",
+            "ai-agent": "ai-agent"
         }
     
     async def upload_file(
@@ -492,6 +492,136 @@ class StorageService:
                 
         except Exception as e:
             logger.exception(f"Error logging file access: {e}")
+    
+    async def share_file(
+        self,
+        file_metadata_id: str,
+        shared_with_keycloak_user_id: Optional[str] = None,
+        shared_with_user_id: Optional[str] = None,
+        shared_with_email: Optional[str] = None,
+        can_read: bool = True,
+        can_write: bool = False,
+        can_delete: bool = False,
+        can_share: bool = False,
+        expires_at: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Share a file with specific permissions
+        
+        Args:
+            file_metadata_id: UUID of the file metadata
+            shared_with_keycloak_user_id: Keycloak user ID to share with
+            shared_with_user_id: Supabase user ID to share with
+            shared_with_email: Email to share with
+            can_read: Read permission
+            can_write: Write permission
+            can_delete: Delete permission
+            can_share: Share permission
+            expires_at: Optional expiration timestamp
+            
+        Returns:
+            Share record
+        """
+        try:
+            # Call the share_file function
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.rest_url}/rpc/share_file",
+                    headers={
+                        "Authorization": f"Bearer {self.service_key}",
+                        "apikey": self.service_key,
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "p_file_metadata_id": file_metadata_id,
+                        "p_shared_with_keycloak_user_id": shared_with_keycloak_user_id,
+                        "p_shared_with_user_id": shared_with_user_id,
+                        "p_shared_with_email": shared_with_email,
+                        "p_can_read": can_read,
+                        "p_can_write": can_write,
+                        "p_can_delete": can_delete,
+                        "p_can_share": can_share,
+                        "p_expires_at": expires_at
+                    },
+                    timeout=30.0
+                )
+                
+                if response.status_code not in [200, 201]:
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=f"Failed to share file: {response.text}"
+                    )
+                
+                return response.json()
+                
+        except Exception as e:
+            logger.exception(f"Error sharing file: {e}")
+            raise HTTPException(status_code=500, detail=f"Failed to share file: {str(e)}")
+    
+    async def revoke_share(self, share_id: str) -> None:
+        """
+        Revoke a file share
+        
+        Args:
+            share_id: UUID of the file share
+        """
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.rest_url}/rpc/revoke_file_share",
+                    headers={
+                        "Authorization": f"Bearer {self.service_key}",
+                        "apikey": self.service_key,
+                        "Content-Type": "application/json"
+                    },
+                    json={"p_share_id": share_id},
+                    timeout=30.0
+                )
+                
+                if response.status_code not in [200, 201, 204]:
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=f"Failed to revoke share: {response.text}"
+                    )
+                    
+        except Exception as e:
+            logger.exception(f"Error revoking share: {e}")
+            raise HTTPException(status_code=500, detail=f"Failed to revoke share: {str(e)}")
+    
+    async def get_file_shares(self, file_metadata_id: str) -> List[Dict[str, Any]]:
+        """
+        Get all shares for a file
+        
+        Args:
+            file_metadata_id: UUID of the file metadata
+            
+        Returns:
+            List of file shares
+        """
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.rest_url}/rpc/get_file_shares",
+                    headers={
+                        "Authorization": f"Bearer {self.service_key}",
+                        "apikey": self.service_key,
+                        "Content-Type": "application/json"
+                    },
+                    json={"p_file_metadata_id": file_metadata_id},
+                    timeout=30.0
+                )
+                
+                if response.status_code != 200:
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=f"Failed to get file shares: {response.text}"
+                    )
+                
+                return response.json()
+                
+        except Exception as e:
+            logger.exception(f"Error getting file shares: {e}")
+            raise HTTPException(status_code=500, detail=f"Failed to get file shares: {str(e)}")
 
 
 # Global storage service instance

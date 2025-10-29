@@ -1,0 +1,174 @@
+# Alertmanager Configuration for CliniVault Platform
+# Manages alert routing, grouping, and notifications
+
+global:
+  resolve_timeout: 5m
+  smtp_from: 'alerts@clinivault.com'
+  smtp_smarthost: 'smtp.gmail.com:587'
+  smtp_auth_username: 'alerts@clinivault.com'
+  smtp_auth_password: '${SMTP_PASSWORD}'
+  smtp_require_tls: true
+
+# Templates for notification messages
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+# Route tree for alert distribution
+route:
+  group_by: ['alertname', 'cluster', 'service']
+  group_wait: 10s
+  group_interval: 10s
+  repeat_interval: 12h
+  receiver: 'default'
+  
+  routes:
+    # Critical alerts - immediate notification
+    - match:
+        severity: critical
+      receiver: 'critical-alerts'
+      group_wait: 0s
+      repeat_interval: 5m
+      continue: true
+
+    # HIPAA-related alerts - compliance team
+    - match:
+        hipaa: 'true'
+      receiver: 'hipaa-compliance'
+      group_wait: 0s
+      repeat_interval: 1h
+      continue: true
+
+    # Security alerts - security team
+    - match:
+        security: 'true'
+      receiver: 'security-team'
+      group_wait: 0s
+      repeat_interval: 30m
+      continue: true
+
+    # Infrastructure alerts
+    - match:
+        component: infrastructure
+      receiver: 'infrastructure-team'
+      repeat_interval: 4h
+
+    # Database alerts
+    - match:
+        component: database
+      receiver: 'database-team'
+      repeat_interval: 2h
+
+    # FHIR Server alerts
+    - match:
+        component: fhir
+      receiver: 'fhir-team'
+      repeat_interval: 2h
+
+    # Storage alerts
+    - match:
+        component: storage
+      receiver: 'storage-team'
+      repeat_interval: 4h
+
+# Alert receivers and notification channels
+receivers:
+  # Default receiver - all alerts
+  - name: 'default'
+    webhook_configs:
+      - url: 'http://localhost:9099/webhook'
+        send_resolved: true
+
+  # Critical alerts - multiple channels
+  - name: 'critical-alerts'
+    email_configs:
+      - to: 'oncall@clinivault.com'
+        headers:
+          Subject: '[CRITICAL] CliniVault Alert: {{ .GroupLabels.alertname }}'
+        html: '{{ template "email.html" . }}'
+        send_resolved: true
+    
+    # Slack notification (uncomment and configure)
+    # slack_configs:
+    #   - api_url: '${SLACK_WEBHOOK_URL}'
+    #     channel: '#critical-alerts'
+    #     title: '[CRITICAL] {{ .GroupLabels.alertname }}'
+    #     text: '{{ range .Alerts }}{{ .Annotations.description }}{{ end }}'
+    #     send_resolved: true
+
+    # PagerDuty integration (uncomment and configure)
+    # pagerduty_configs:
+    #   - service_key: '${PAGERDUTY_SERVICE_KEY}'
+    #     description: '{{ .GroupLabels.alertname }}'
+
+  # HIPAA Compliance alerts
+  - name: 'hipaa-compliance'
+    email_configs:
+      - to: 'compliance@clinivault.com'
+        headers:
+          Subject: '[HIPAA] CliniVault Compliance Alert: {{ .GroupLabels.alertname }}'
+        html: '{{ template "email.html" . }}'
+        send_resolved: true
+
+  # Security team alerts
+  - name: 'security-team'
+    email_configs:
+      - to: 'security@clinivault.com'
+        headers:
+          Subject: '[SECURITY] CliniVault Security Alert: {{ .GroupLabels.alertname }}'
+        html: '{{ template "email.html" . }}'
+        send_resolved: true
+
+  # Infrastructure team
+  - name: 'infrastructure-team'
+    email_configs:
+      - to: 'infra@clinivault.com'
+        headers:
+          Subject: '[INFRA] {{ .GroupLabels.alertname }}'
+        send_resolved: true
+
+  # Database team
+  - name: 'database-team'
+    email_configs:
+      - to: 'dba@clinivault.com'
+        headers:
+          Subject: '[DATABASE] {{ .GroupLabels.alertname }}'
+        send_resolved: true
+
+  # FHIR team
+  - name: 'fhir-team'
+    email_configs:
+      - to: 'fhir-team@clinivault.com'
+        headers:
+          Subject: '[FHIR] {{ .GroupLabels.alertname }}'
+        send_resolved: true
+
+  # Storage team
+  - name: 'storage-team'
+    email_configs:
+      - to: 'storage@clinivault.com'
+        headers:
+          Subject: '[STORAGE] {{ .GroupLabels.alertname }}'
+        send_resolved: true
+
+# Inhibit rules - suppress alerts based on other active alerts
+inhibit_rules:
+  # Inhibit warning if critical alert is firing
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'cluster', 'service']
+
+  # Inhibit container alerts if node is down
+  - source_match:
+      alertname: 'NodeDown'
+    target_match:
+      component: 'containers'
+    equal: ['instance']
+
+  # Inhibit app alerts if database is down
+  - source_match:
+      alertname: 'PostgreSQLDown'
+    target_match_re:
+      component: 'fhir|mcp|storage'
+    equal: ['cluster']

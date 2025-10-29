@@ -8,6 +8,9 @@ volumes:
   fhir-mcp-bulk:
   fhir-mcp-logs:
   minio-data:
+  prometheus-data:
+  grafana-data:
+  alertmanager-data:
 
 
 services:
@@ -246,7 +249,7 @@ services:
     networks:
       - clinivault
     entrypoint: >
-      /bin/sh -c " echo 'Waiting for MinIO...'; sleep 10; /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin; /usr/bin/mc mb myminio/clinivault-storage --ignore-existing; /usr/bin/mc anonymous set download myminio/clinivault-storage; /usr/bin/mc ilm add --expiry-days 90 --prefix 'temp/' myminio/clinivault-storage; echo 'MinIO setup complete'; exit 0; "
+      /bin/sh -c " echo 'Waiting for MinIO...'; sleep 10; /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin; /usr/bin/mc mb myminio/fhir-server --ignore-existing; /usr/bin/mc mb myminio/fhir-mcp --ignore-existing; /usr/bin/mc mb myminio/frontend-app --ignore-existing; /usr/bin/mc mb myminio/ai-agent --ignore-existing; echo 'Application buckets created'; /usr/bin/mc ilm add --expiry-days 90 --prefix 'temp/' myminio/fhir-server; /usr/bin/mc ilm add --expiry-days 90 --prefix 'temp/' myminio/fhir-mcp; /usr/bin/mc ilm add --expiry-days 90 --prefix 'temp/' myminio/frontend-app; /usr/bin/mc ilm add --expiry-days 90 --prefix 'temp/' myminio/ai-agent; echo 'MinIO setup complete'; exit 0; "
 
   keycloak:
     container_name: keycloak
@@ -562,3 +565,143 @@ services:
         condition: service_healthy
       supabase-storage:
         condition: service_started
+
+  # ============================================================================
+  # STEP 7: Monitoring and Auto-scaling - Prometheus, Grafana, Alerting
+  # ============================================================================
+
+  # Prometheus - Metrics Collection and Monitoring
+  prometheus:
+    container_name: prometheus
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - clinivault
+    healthcheck:
+      test: [ "CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    depends_on:
+      - node-exporter
+      - cadvisor
+
+  # Node Exporter - Host Metrics (CPU, Memory, Disk, Network)
+  node-exporter:
+    container_name: node-exporter
+    image: prom/node-exporter:latest
+    restart: unless-stopped
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.rootfs=/rootfs'
+      - '--path.sysfs=/host/sys'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    ports:
+      - "9100:9100"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    networks:
+      - clinivault
+
+  # cAdvisor - Container Metrics
+  cadvisor:
+    container_name: cadvisor
+    image: gcr.io/cadvisor/cadvisor:latest
+    restart: unless-stopped
+    privileged: true
+    ports:
+      - "8081:8080" # Changed from 8080 to 8081 to avoid conflict with FHIR server
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks:
+      - clinivault
+    devices:
+      - /dev/kmsg
+
+  # PostgreSQL Exporter - Database Metrics
+  postgres-exporter:
+    container_name: postgres-exporter
+    image: prometheuscommunity/postgres-exporter:latest
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: "postgresql://postgres:devpassword123@supabase-db:5432/postgres?sslmode=disable"
+      PG_EXPORTER_EXTEND_QUERY_PATH: "/etc/postgres_exporter/queries.yaml"
+    ports:
+      - "9187:9187"
+    networks:
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+
+  # Grafana - Metrics Visualization and Dashboards
+  grafana:
+    container_name: grafana
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: http://localhost:3001
+      GF_INSTALL_PLUGINS: grafana-clock-panel,grafana-simple-json-datasource,grafana-piechart-panel
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks:
+      - clinivault
+    healthcheck:
+      test: [ "CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/api/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    depends_on:
+      - prometheus
+
+  # Alertmanager - Alert Management and Notifications
+  alertmanager:
+    container_name: alertmanager
+    image: prom/alertmanager:latest
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=http://localhost:9093'
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    networks:
+      - clinivault
+    healthcheck:
+      test: [ "CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9093/-/healthy" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3

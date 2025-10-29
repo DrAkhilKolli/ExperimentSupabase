@@ -1,0 +1,375 @@
+# Prometheus Alert Rules for CliniVault Platform
+# Defines critical alerts for infrastructure, services, and application health
+
+groups:
+  # ============================================================================
+  # Infrastructure Alerts - Node and Container Health
+  # ============================================================================
+  - name: infrastructure
+    interval: 30s
+    rules:
+      # High CPU usage
+      - alert: HighCPUUsage
+        expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High CPU usage detected on {{ $labels.instance }}"
+          description: "CPU usage is {{ $value }}% for more than 5 minutes"
+
+      # Critical CPU usage
+      - alert: CriticalCPUUsage
+        expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 95
+        for: 2m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Critical CPU usage on {{ $labels.instance }}"
+          description: "CPU usage is {{ $value }}%, system may be unresponsive"
+
+      # High memory usage
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High memory usage on {{ $labels.instance }}"
+          description: "Memory usage is {{ $value }}%"
+
+      # Critical memory usage
+      - alert: CriticalMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 90
+        for: 2m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Critical memory usage on {{ $labels.instance }}"
+          description: "Memory usage is {{ $value }}%, system may OOM"
+
+      # High disk usage
+      - alert: HighDiskUsage
+        expr: (1 - (node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes{fstype!="tmpfs"})) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High disk usage on {{ $labels.instance }} mountpoint {{ $labels.mountpoint }}"
+          description: "Disk usage is {{ $value }}%"
+
+      # Critical disk usage
+      - alert: CriticalDiskUsage
+        expr: (1 - (node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes{fstype!="tmpfs"})) * 100 > 90
+        for: 2m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Critical disk usage on {{ $labels.instance }} mountpoint {{ $labels.mountpoint }}"
+          description: "Disk usage is {{ $value }}%, immediate action required"
+
+      # Container down
+      - alert: ContainerDown
+        expr: up{job=~"cadvisor|node-exporter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Container monitoring down: {{ $labels.job }}"
+          description: "Container {{ $labels.instance }} has been down for more than 2 minutes"
+
+  # ============================================================================
+  # Database Alerts - PostgreSQL Health
+  # ============================================================================
+  - name: database
+    interval: 30s
+    rules:
+      # Database down
+      - alert: PostgreSQLDown
+        expr: up{job="postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "PostgreSQL database is down"
+          description: "PostgreSQL on {{ $labels.instance }} has been down for more than 1 minute"
+
+      # High database connections
+      - alert: HighDatabaseConnections
+        expr: sum(pg_stat_database_numbackends) / sum(pg_settings_max_connections) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "High database connection usage"
+          description: "Database connection usage is {{ $value }}%"
+
+      # Database replication lag (if using replicas)
+      - alert: DatabaseReplicationLag
+        expr: pg_replication_lag_seconds > 30
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "Database replication lag detected"
+          description: "Replication lag is {{ $value }} seconds"
+
+      # Too many database locks
+      - alert: HighDatabaseLocks
+        expr: sum(pg_locks_count) > 100
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "High number of database locks"
+          description: "{{ $value }} locks detected, potential deadlock situation"
+
+  # ============================================================================
+  # FHIR Server Alerts - Application Health
+  # ============================================================================
+  - name: fhir-server
+    interval: 30s
+    rules:
+      # FHIR Server down
+      - alert: FHIRServerDown
+        expr: up{job="fhir-server"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: fhir
+          hipaa: "true"
+        annotations:
+          summary: "FHIR Server is down"
+          description: "FHIR Server has been unreachable for more than 2 minutes"
+
+      # High FHIR Server response time
+      - alert: HighFHIRResponseTime
+        expr: histogram_quantile(0.95, rate(http_server_requests_seconds_bucket{job="fhir-server"}[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+          component: fhir
+        annotations:
+          summary: "High FHIR Server response time"
+          description: "95th percentile response time is {{ $value }}s"
+
+      # High FHIR Server error rate
+      - alert: HighFHIRErrorRate
+        expr: rate(http_server_requests_seconds_count{job="fhir-server",status=~"5.."}[5m]) / rate(http_server_requests_seconds_count{job="fhir-server"}[5m]) * 100 > 5
+        for: 5m
+        labels:
+          severity: warning
+          component: fhir
+        annotations:
+          summary: "High FHIR Server error rate"
+          description: "Error rate is {{ $value }}%"
+
+      # Critical FHIR Server error rate
+      - alert: CriticalFHIRErrorRate
+        expr: rate(http_server_requests_seconds_count{job="fhir-server",status=~"5.."}[5m]) / rate(http_server_requests_seconds_count{job="fhir-server"}[5m]) * 100 > 10
+        for: 2m
+        labels:
+          severity: critical
+          component: fhir
+          hipaa: "true"
+        annotations:
+          summary: "Critical FHIR Server error rate"
+          description: "Error rate is {{ $value }}%, immediate attention required"
+
+  # ============================================================================
+  # MCP Server Alerts - MCP Service Health
+  # ============================================================================
+  - name: fhir-mcp
+    interval: 30s
+    rules:
+      # MCP Server down
+      - alert: MCPServerDown
+        expr: up{job="fhir-mcp"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: mcp
+        annotations:
+          summary: "FHIR-MCP Server is down"
+          description: "MCP Server has been unreachable for more than 2 minutes"
+
+      # High MCP response time
+      - alert: HighMCPResponseTime
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket{job="fhir-mcp"}[5m])) > 3
+        for: 5m
+        labels:
+          severity: warning
+          component: mcp
+        annotations:
+          summary: "High MCP Server response time"
+          description: "95th percentile response time is {{ $value }}s"
+
+      # High MCP error rate
+      - alert: HighMCPErrorRate
+        expr: rate(http_requests_total{job="fhir-mcp",status=~"5.."}[5m]) / rate(http_requests_total{job="fhir-mcp"}[5m]) * 100 > 5
+        for: 5m
+        labels:
+          severity: warning
+          component: mcp
+        annotations:
+          summary: "High MCP Server error rate"
+          description: "Error rate is {{ $value }}%"
+
+  # ============================================================================
+  # Storage Alerts - MinIO and Supabase Storage
+  # ============================================================================
+  - name: storage
+    interval: 30s
+    rules:
+      # MinIO down
+      - alert: MinIODown
+        expr: up{job="minio"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: storage
+        annotations:
+          summary: "MinIO storage is down"
+          description: "MinIO has been unreachable for more than 2 minutes"
+
+      # High storage usage
+      - alert: HighStorageUsage
+        expr: (minio_bucket_usage_total_bytes / minio_bucket_quota_bytes) * 100 > 80
+        for: 10m
+        labels:
+          severity: warning
+          component: storage
+        annotations:
+          summary: "High storage usage in bucket {{ $labels.bucket }}"
+          description: "Storage usage is {{ $value }}%"
+
+      # Supabase Storage API down
+      - alert: SupabaseStorageDown
+        expr: up{job="supabase-storage"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: storage
+        annotations:
+          summary: "Supabase Storage API is down"
+          description: "Storage API has been unreachable for more than 2 minutes"
+
+  # ============================================================================
+  # Security Alerts - Keycloak and Auth
+  # ============================================================================
+  - name: security
+    interval: 30s
+    rules:
+      # Keycloak down
+      - alert: KeycloakDown
+        expr: up{job="keycloak"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: iam
+          hipaa: "true"
+        annotations:
+          summary: "Keycloak IAM is down"
+          description: "Keycloak has been unreachable for more than 2 minutes"
+
+      # High failed login attempts
+      - alert: HighFailedLoginAttempts
+        expr: rate(keycloak_failed_login_attempts_total[5m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+          component: iam
+          security: "true"
+        annotations:
+          summary: "High number of failed login attempts"
+          description: "{{ $value }} failed login attempts per second"
+
+      # Supabase Auth down
+      - alert: SupabaseAuthDown
+        expr: up{job="supabase-auth"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: auth
+          hipaa: "true"
+        annotations:
+          summary: "Supabase Auth is down"
+          description: "Authentication service has been unreachable for more than 2 minutes"
+
+  # ============================================================================
+  # API Gateway Alerts - Kong
+  # ============================================================================
+  - name: api-gateway
+    interval: 30s
+    rules:
+      # Kong down
+      - alert: KongDown
+        expr: up{job="kong"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: api-gateway
+        annotations:
+          summary: "Kong API Gateway is down"
+          description: "API Gateway has been unreachable for more than 1 minute"
+
+      # High API Gateway error rate
+      - alert: HighAPIGatewayErrorRate
+        expr: rate(kong_http_status{code=~"5.."}[5m]) / rate(kong_http_status[5m]) * 100 > 5
+        for: 5m
+        labels:
+          severity: warning
+          component: api-gateway
+        annotations:
+          summary: "High API Gateway error rate"
+          description: "Error rate is {{ $value }}%"
+
+  # ============================================================================
+  # Container Health Alerts
+  # ============================================================================
+  - name: containers
+    interval: 30s
+    rules:
+      # Container high CPU
+      - alert: ContainerHighCPU
+        expr: rate(container_cpu_usage_seconds_total{name!=""}[5m]) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          component: containers
+        annotations:
+          summary: "Container {{ $labels.name }} high CPU usage"
+          description: "Container CPU usage is {{ $value }}%"
+
+      # Container high memory
+      - alert: ContainerHighMemory
+        expr: (container_memory_usage_bytes{name!=""} / container_spec_memory_limit_bytes{name!=""}) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          component: containers
+        annotations:
+          summary: "Container {{ $labels.name }} high memory usage"
+          description: "Container memory usage is {{ $value }}%"
+
+      # Container restarting
+      - alert: ContainerRestarting
+        expr: rate(container_last_seen{name!=""}[5m]) > 2
+        for: 5m
+        labels:
+          severity: warning
+          component: containers
+        annotations:
+          summary: "Container {{ $labels.name }} is restarting frequently"
+          description: "Container has restarted {{ $value }} times in the last 5 minutes"
