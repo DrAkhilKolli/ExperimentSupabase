@@ -1,0 +1,477 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: supabase-config
+  namespace: clinivault
+data:
+  POSTGRES_HOST: "postgres"
+  POSTGRES_DB: "postgres"
+  POSTGRES_PORT: "5432"
+  PGRST_DB_URI: "postgresql://authenticator:your-super-secret-password@postgres:5432/postgres"
+  PGRST_DB_SCHEMA: "public,storage,graphql_public"
+  PGRST_DB_ANON_ROLE: "anon"
+  PGRST_JWT_SECRET: "your-super-secret-jwt-token-with-at-least-32-characters-long"
+  GOTRUE_API_HOST: "0.0.0.0"
+  GOTRUE_API_PORT: "9999"
+  GOTRUE_DB_DRIVER: "postgres"
+  GOTRUE_DB_DATABASE_URL: "postgresql://supabase_auth_admin:your-super-secret-password@postgres:5432/postgres"
+  GOTRUE_SITE_URL: "https://app.yourdomain.com"
+  GOTRUE_URI_ALLOW_LIST: "*"
+  GOTRUE_JWT_EXP: "3600"
+  GOTRUE_JWT_DEFAULT_GROUP_NAME: "authenticated"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kong
+  namespace: clinivault
+  labels:
+    app: kong
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8000
+      targetPort: 8000
+      protocol: TCP
+      name: http
+    - port: 8443
+      targetPort: 8443
+      protocol: TCP
+      name: https
+  selector:
+    app: kong
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kong
+  namespace: clinivault
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: kong
+  template:
+    metadata:
+      labels:
+        app: kong
+    spec:
+      containers:
+        - name: kong
+          image: kong:2.8.1
+          ports:
+            - containerPort: 8000
+              name: http
+            - containerPort: 8443
+              name: https
+          env:
+            - name: KONG_DATABASE
+              value: "off"
+            - name: KONG_DECLARATIVE_CONFIG
+              value: "/var/lib/kong/kong.yml"
+            - name: KONG_PLUGINS
+              value: "request-transformer,cors,key-auth,acl"
+          volumeMounts:
+            - name: kong-config
+              mountPath: /var/lib/kong
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+      volumes:
+        - name: kong-config
+          configMap:
+            name: kong-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth
+  namespace: clinivault
+  labels:
+    app: auth
+spec:
+  type: ClusterIP
+  ports:
+    - port: 9999
+      targetPort: 9999
+      protocol: TCP
+      name: http
+  selector:
+    app: auth
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+  namespace: clinivault
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: auth
+  template:
+    metadata:
+      labels:
+        app: auth
+    spec:
+      containers:
+        - name: auth
+          image: supabase/gotrue:v2.25.0
+          ports:
+            - containerPort: 9999
+              name: http
+          envFrom:
+            - configMapRef:
+                name: supabase-config
+          env:
+            - name: GOTRUE_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-secret
+                  key: jwt-secret
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "250m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rest
+  namespace: clinivault
+  labels:
+    app: rest
+spec:
+  type: ClusterIP
+  ports:
+    - port: 3000
+      targetPort: 3000
+      protocol: TCP
+      name: http
+  selector:
+    app: rest
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rest
+  namespace: clinivault
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: rest
+  template:
+    metadata:
+      labels:
+        app: rest
+    spec:
+      containers:
+        - name: rest
+          image: postgrest/postgrest:v12.0.0
+          ports:
+            - containerPort: 3000
+              name: http
+          envFrom:
+            - configMapRef:
+                name: supabase-config
+          env:
+            - name: PGRST_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-secret
+                  key: jwt-secret
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "250m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: realtime
+  namespace: clinivault
+  labels:
+    app: realtime
+spec:
+  type: ClusterIP
+  ports:
+    - port: 4000
+      targetPort: 4000
+      protocol: TCP
+      name: http
+  selector:
+    app: realtime
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: realtime
+  namespace: clinivault
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: realtime
+  template:
+    metadata:
+      labels:
+        app: realtime
+    spec:
+      containers:
+        - name: realtime
+          image: supabase/realtime:v2.25.0
+          ports:
+            - containerPort: 4000
+              name: http
+          env:
+            - name: DB_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: supabase-config
+                  key: POSTGRES_HOST
+            - name: DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: supabase-config
+                  key: POSTGRES_DB
+            - name: DB_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: supabase-config
+                  key: POSTGRES_PORT
+            - name: DB_USER
+              value: "supabase_admin"
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-secret
+                  key: db-password
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-secret
+                  key: jwt-secret
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "250m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storage
+  namespace: clinivault
+  labels:
+    app: storage
+spec:
+  type: ClusterIP
+  ports:
+    - port: 5000
+      targetPort: 5000
+      protocol: TCP
+      name: http
+  selector:
+    app: storage
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storage
+  namespace: clinivault
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: storage
+  template:
+    metadata:
+      labels:
+        app: storage
+    spec:
+      containers:
+        - name: storage
+          image: supabase/storage-api:v0.40.4
+          ports:
+            - containerPort: 5000
+              name: http
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-secret
+                  key: database-url
+            - name: PGRST_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-secret
+                  key: jwt-secret
+            - name: FILE_STORAGE_BACKEND
+              value: "s3"
+            - name: STORAGE_S3_ENDPOINT
+              value: "http://minio:9000"
+            - name: STORAGE_S3_REGION
+              value: "us-east-1"
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: minio-secret
+                  key: minio-access-key
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-secret
+                  key: minio-secret-key
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "250m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: meta
+  namespace: clinivault
+  labels:
+    app: meta
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      targetPort: 8080
+      protocol: TCP
+      name: http
+  selector:
+    app: meta
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: meta
+  namespace: clinivault
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: meta
+  template:
+    metadata:
+      labels:
+        app: meta
+    spec:
+      containers:
+        - name: meta
+          image: supabase/postgres-meta:v0.68.0
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: PG_META_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: supabase-config
+                  key: POSTGRES_HOST
+            - name: PG_META_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: supabase-config
+                  key: POSTGRES_PORT
+            - name: PG_META_DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: supabase-config
+                  key: POSTGRES_DB
+            - name: PG_META_DB_USER
+              value: "supabase_admin"
+            - name: PG_META_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-secret
+                  key: db-password
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "200m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: studio
+  namespace: clinivault
+  labels:
+    app: studio
+spec:
+  type: ClusterIP
+  ports:
+    - port: 3000
+      targetPort: 3000
+      protocol: TCP
+      name: http
+  selector:
+    app: studio
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: studio
+  namespace: clinivault
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: studio
+  template:
+    metadata:
+      labels:
+        app: studio
+    spec:
+      containers:
+        - name: studio
+          image: supabase/studio:20230803-ce42139
+          ports:
+            - containerPort: 3000
+              name: http
+          env:
+            - name: SUPABASE_URL
+              value: "http://kong:8000"
+            - name: SUPABASE_REST_URL
+              value: "http://kong:8000/rest/v1/"
+            - name: STUDIO_PG_META_URL
+              value: "http://meta:8080"
+            - name: SUPABASE_ANON_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-secret
+                  key: anon-key
+            - name: SUPABASE_SERVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-secret
+                  key: service-key
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "250m"

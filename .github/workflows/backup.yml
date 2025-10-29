@@ -1,0 +1,139 @@
+name: Database Backup
+
+on:
+  schedule:
+    # Run daily at 2 AM UTC
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  BACKUP_RETENTION_DAYS: 30
+
+jobs:
+  backup-database:
+    name: Backup PostgreSQL Database
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      
+      - name: Update kubeconfig
+        run: |
+          aws eks update-kubeconfig \
+            --region ${{ env.AWS_REGION }} \
+            --name clinivault
+      
+      - name: Create database backup
+        run: |
+          TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+          BACKUP_FILE="clinivault-backup-${TIMESTAMP}.sql.gz"
+          
+          # Create backup
+          kubectl exec -n clinivault postgres-0 -- \
+            bash -c "pg_dumpall -U postgres | gzip" > ${BACKUP_FILE}
+          
+          # Upload to S3
+          aws s3 cp ${BACKUP_FILE} \
+            s3://clinivault-backups-$(aws sts get-caller-identity --query Account --output text)/postgres/${BACKUP_FILE} \
+            --server-side-encryption aws:kms
+          
+          echo "Backup created: ${BACKUP_FILE}"
+      
+      - name: Verify backup
+        run: |
+          TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+          BACKUP_FILE="clinivault-backup-${TIMESTAMP}.sql.gz"
+          
+          # Verify backup exists in S3
+          aws s3 ls s3://clinivault-backups-$(aws sts get-caller-identity --query Account --output text)/postgres/${BACKUP_FILE}
+      
+      - name: Cleanup old backups
+        run: |
+          # Delete backups older than retention period
+          aws s3 ls s3://clinivault-backups-$(aws sts get-caller-identity --query Account --output text)/postgres/ \
+            | awk '{print $4}' \
+            | while read backup; do
+              backup_date=$(echo $backup | sed 's/clinivault-backup-\(.*\)\.sql\.gz/\1/' | cut -d'-' -f1)
+              current_date=$(date +%Y%m%d)
+              days_old=$(( ($(date -d $current_date +%s) - $(date -d $backup_date +%s)) / 86400 ))
+              
+              if [ $days_old -gt ${{ env.BACKUP_RETENTION_DAYS }} ]; then
+                echo "Deleting old backup: $backup (${days_old} days old)"
+                aws s3 rm s3://clinivault-backups-$(aws sts get-caller-identity --query Account --output text)/postgres/$backup
+              fi
+            done
+      
+      - name: Send notification
+        if: always()
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ job.status }}
+          text: |
+            Database Backup Status: ${{ job.status }}
+            Timestamp: $(date)
+          webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+
+  backup-volumes:
+    name: Backup Persistent Volumes
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      
+      - name: Update kubeconfig
+        run: |
+          aws eks update-kubeconfig \
+            --region ${{ env.AWS_REGION }} \
+            --name clinivault
+      
+      - name: Install Velero CLI
+        run: |
+          wget https://github.com/vmware-tanzu/velero/releases/download/v1.12.0/velero-v1.12.0-linux-amd64.tar.gz
+          tar -xvf velero-v1.12.0-linux-amd64.tar.gz
+          sudo mv velero-v1.12.0-linux-amd64/velero /usr/local/bin/
+      
+      - name: Create backup
+        run: |
+          TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+          velero backup create clinivault-${TIMESTAMP} \
+            --include-namespaces clinivault \
+            --wait
+      
+      - name: Verify backup
+        run: |
+          velero backup describe clinivault-$(date +%Y%m%d-%H%M%S) --details
+      
+      - name: Cleanup old backups
+        run: |
+          # Delete backups older than retention period
+          velero backup get -o json \
+            | jq -r '.items[] | select(.status.phase == "Completed") | .metadata.name' \
+            | while read backup; do
+              backup_date=$(echo $backup | sed 's/clinivault-\(.*\)/\1/' | cut -d'-' -f1)
+              current_date=$(date +%Y%m%d)
+              days_old=$(( ($(date -d $current_date +%s) - $(date -d $backup_date +%s)) / 86400 ))
+              
+              if [ $days_old -gt ${{ env.BACKUP_RETENTION_DAYS }} ]; then
+                echo "Deleting old backup: $backup (${days_old} days old)"
+                velero backup delete $backup --confirm
+              fi
+            done

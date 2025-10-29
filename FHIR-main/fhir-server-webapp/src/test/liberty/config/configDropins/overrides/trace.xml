@@ -1,3 +1,0 @@
-<server>
-    <logging traceFileName="stdout" traceSpecification="org.linuxforhealth.fhir.persistence.jdbc.dao.impl.*=fine:org.linuxforhealth.fhir.database.utils.query.*=FINE" traceFormat="BASIC"/>
-</server>

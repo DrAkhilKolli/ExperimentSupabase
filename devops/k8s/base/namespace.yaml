@@ -1,0 +1,8 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: clinivault
+  labels:
+    name: clinivault
+    environment: production

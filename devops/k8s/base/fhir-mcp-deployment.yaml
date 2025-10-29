@@ -1,0 +1,143 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fhir-mcp-config
+  namespace: clinivault
+data:
+  FHIR_BASE_URL: "http://fhir-server:8080/fhir"
+  KEYCLOAK_URL: "http://keycloak:8080"
+  KEYCLOAK_REALM: "clini"
+  SUPABASE_URL: "http://kong:8000"
+  MINIO_ENDPOINT: "minio:9000"
+  MINIO_BUCKET: "fhir-mcp"
+  MINIO_SECURE: "false"
+  LOG_LEVEL: "INFO"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fhir-mcp
+  namespace: clinivault
+  labels:
+    app: fhir-mcp
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8100
+      targetPort: 8100
+      protocol: TCP
+      name: http
+  selector:
+    app: fhir-mcp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fhir-mcp
+  namespace: clinivault
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: fhir-mcp
+  template:
+    metadata:
+      labels:
+        app: fhir-mcp
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8100"
+        prometheus.io/path: "/api/v1/metrics"
+    spec:
+      containers:
+        - name: fhir-mcp
+          image: ${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/fhir-mcp:latest
+          ports:
+            - containerPort: 8100
+              name: http
+          env:
+            - name: FHIR_BASE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: fhir-mcp-config
+                  key: FHIR_BASE_URL
+            - name: KEYCLOAK_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: fhir-mcp-config
+                  key: KEYCLOAK_URL
+            - name: KEYCLOAK_REALM
+              valueFrom:
+                configMapKeyRef:
+                  name: fhir-mcp-config
+                  key: KEYCLOAK_REALM
+            - name: KEYCLOAK_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: fhir-mcp-secret
+                  key: keycloak-client-id
+            - name: KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: fhir-mcp-secret
+                  key: keycloak-client-secret
+            - name: SUPABASE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: fhir-mcp-config
+                  key: SUPABASE_URL
+            - name: SUPABASE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: fhir-mcp-secret
+                  key: supabase-anon-key
+            - name: MINIO_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: fhir-mcp-config
+                  key: MINIO_ENDPOINT
+            - name: MINIO_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: fhir-mcp-secret
+                  key: minio-access-key
+            - name: MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: fhir-mcp-secret
+                  key: minio-secret-key
+            - name: MINIO_BUCKET
+              valueFrom:
+                configMapKeyRef:
+                  name: fhir-mcp-config
+                  key: MINIO_BUCKET
+            - name: MINIO_SECURE
+              valueFrom:
+                configMapKeyRef:
+                  name: fhir-mcp-config
+                  key: MINIO_SECURE
+            - name: LOG_LEVEL
+              valueFrom:
+                configMapKeyRef:
+                  name: fhir-mcp-config
+                  key: LOG_LEVEL
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "500m"
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8100
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8100
+            initialDelaySeconds: 10
+            periodSeconds: 5
