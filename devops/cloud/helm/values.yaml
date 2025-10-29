@@ -1,0 +1,234 @@
+# Default values for CliniVault Platform
+# This is a YAML-formatted file.
+# Declare variables to be passed into your templates.
+
+# Global settings
+global:
+  environment: production
+  region: us-east-1
+  domain: clinivault.com
+  
+# Image registry settings
+imageRegistry:
+  url: 123456789012.dkr.ecr.us-east-1.amazonaws.com
+  pullPolicy: IfNotPresent
+
+# FHIR Server (HAPI FHIR)
+fhirServer:
+  enabled: true
+  name: fhir-server
+  image:
+    repository: clinivault/hapi-fhir-server
+    tag: latest
+  replicaCount: 3
+  service:
+    type: ClusterIP
+    port: 8080
+    targetPort: 8080
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "1000m"
+    limits:
+      memory: "2Gi"
+      cpu: "2000m"
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  env:
+    SPRING_PROFILES_ACTIVE: production
+    HAPI_FHIR_SERVER_NAME: "CliniVault FHIR Server"
+    HAPI_FHIR_CORS_ORIGINS: "*"
+    HAPI_FHIR_PARTITIONING_MULTITENANCY_ENABLED: "true"
+  livenessProbe:
+    httpGet:
+      path: /fhir/metadata
+      port: 8080
+    initialDelaySeconds: 120
+    periodSeconds: 30
+    timeoutSeconds: 10
+  readinessProbe:
+    httpGet:
+      path: /fhir/metadata
+      port: 8080
+    initialDelaySeconds: 60
+    periodSeconds: 15
+    timeoutSeconds: 5
+
+# Keycloak (Identity & Access Management)
+keycloak:
+  enabled: true
+  name: keycloak
+  image:
+    repository: clinivault/keycloak
+    tag: latest
+  replicaCount: 2
+  service:
+    type: ClusterIP
+    port: 8080
+    targetPort: 8080
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "500m"
+    limits:
+      memory: "1Gi"
+      cpu: "1000m"
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 75
+  env:
+    KC_DB: postgres
+    KC_HTTP_ENABLED: "true"
+    KC_HOSTNAME_STRICT: "false"
+    KC_PROXY: edge
+    KC_HEALTH_ENABLED: "true"
+  livenessProbe:
+    httpGet:
+      path: /health/live
+      port: 8080
+    initialDelaySeconds: 60
+    periodSeconds: 30
+  readinessProbe:
+    httpGet:
+      path: /health/ready
+      port: 8080
+    initialDelaySeconds: 30
+    periodSeconds: 15
+
+# FHIR-MCP Server
+fhirMcp:
+  enabled: true
+  name: fhir-mcp
+  image:
+    repository: clinivault/fhir-mcp
+    tag: latest
+  replicaCount: 3
+  service:
+    type: ClusterIP
+    port: 8080
+    targetPort: 8080
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "500m"
+    limits:
+      memory: "1Gi"
+      cpu: "1000m"
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  env:
+    API_PREFIX: "/api/v1"
+    LOG_LEVEL: "INFO"
+    RATE_LIMIT_ENABLED: "true"
+  livenessProbe:
+    httpGet:
+      path: /api/v1/health
+      port: 8080
+    initialDelaySeconds: 30
+    periodSeconds: 15
+  readinessProbe:
+    httpGet:
+      path: /api/v1/health
+      port: 8080
+    initialDelaySeconds: 15
+    periodSeconds: 10
+
+# PostgreSQL (RDS)
+postgresql:
+  enabled: true
+  external: true  # Using AWS RDS
+  host: clinivault-db.cluster-xxxxx.us-east-1.rds.amazonaws.com
+  port: 5432
+  database: postgres
+  username: postgres
+  # Password from secret
+
+# Ingress Controller
+ingress:
+  enabled: true
+  className: alb
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:us-east-1:123456789012:certificate/xxxxx
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS-1-2-2017-01
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: '443'
+  hosts:
+    - host: api.clinivault.com
+      paths:
+        - path: /fhir
+          pathType: Prefix
+          service: fhir-server
+          port: 8080
+        - path: /auth
+          pathType: Prefix
+          service: keycloak
+          port: 8080
+        - path: /api/v1
+          pathType: Prefix
+          service: fhir-mcp
+          port: 8080
+  tls:
+    - secretName: clinivault-tls
+      hosts:
+        - api.clinivault.com
+
+# Storage (S3)
+storage:
+  enabled: true
+  type: s3
+  s3:
+    region: us-east-1
+    bucket: clinivault-production-storage
+    endpoint: https://s3.amazonaws.com
+
+# Monitoring
+monitoring:
+  enabled: true
+  prometheus:
+    enabled: true
+    serviceMonitor: true
+  grafana:
+    enabled: true
+    adminPassword: changeme
+
+# Security
+security:
+  podSecurityPolicy:
+    enabled: true
+  networkPolicy:
+    enabled: true
+  secretsManager:
+    enabled: true
+    region: us-east-1
+
+# Pod Disruption Budget
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Service Account
+serviceAccount:
+  create: true
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/clinivault-eks-role
+  name: clinivault-sa
+
+# RBAC
+rbac:
+  create: true
+
+# Node Affinity
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,185 @@
+{{- if .Values.fhirServer.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fhir-server
+  namespace: {{ .Values.global.environment }}
+  labels:
+    app: fhir-server
+    app.kubernetes.io/name: fhir-server
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.fhirServer.replicas }}
+  selector:
+    matchLabels:
+      app: fhir-server
+  template:
+    metadata:
+      labels:
+        app: fhir-server
+    spec:
+      containers:
+      - name: fhir-server
+        image: "{{ .Values.aws.ecrRegistry }}/{{ .Values.images.fhirServer.repository }}:{{ .Values.images.fhirServer.tag }}"
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: SPRING_PROFILES_ACTIVE
+          value: "production"
+        - name: SERVER_PORT
+          value: "8080"
+        - name: SPRING_DATASOURCE_URL
+          value: "jdbc:postgresql://supabase-db:5432/fhir"
+        - name: SPRING_DATASOURCE_USERNAME
+          value: "postgres"
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: clinivault-secrets
+              key: database-password
+        - name: OAUTH2_ISSUER_URI
+          value: "https://{{ .Values.keycloak.ingress.hostname }}/realms/clini"
+        - name: OAUTH2_JWK_SET_URI
+          value: "https://{{ .Values.keycloak.ingress.hostname }}/realms/clini/protocol/openid-connect/certs"
+        - name: HAPI_FHIR_SERVER_ADDRESS
+          value: "https://{{ .Values.fhirServer.ingress.hostname }}/fhir"
+        - name: HAPI_FHIR_SERVER_NAME
+          value: "CliniVault FHIR Server"
+        - name: JAVA_OPTS
+          value: {{ .Values.fhirServer.env.javaOpts | quote }}
+        resources:
+          {{- toYaml .Values.fhirServer.resources | nindent 10 }}
+        livenessProbe:
+          httpGet:
+            path: /fhir/metadata
+            port: 8080
+          initialDelaySeconds: 120
+          periodSeconds: 30
+          timeoutSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /fhir/metadata
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 10
+          timeoutSeconds: 5
+        volumeMounts:
+        - name: fhir-data
+          mountPath: /app/data
+        - name: fhir-logs
+          mountPath: /app/logs
+      volumes:
+      - name: fhir-data
+        persistentVolumeClaim:
+          claimName: fhir-server-data-pvc
+      - name: fhir-logs
+        persistentVolumeClaim:
+          claimName: fhir-server-logs-pvc
+{{- end }}
+---
+{{- if .Values.fhirServer.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: fhir-server
+  namespace: {{ .Values.global.environment }}
+  labels:
+    app: fhir-server
+spec:
+  type: {{ .Values.fhirServer.service.type }}
+  ports:
+  - port: {{ .Values.fhirServer.service.port }}
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  selector:
+    app: fhir-server
+{{- end }}
+---
+{{- if and .Values.fhirServer.enabled .Values.fhirServer.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fhir-server
+  namespace: {{ .Values.global.environment }}
+  annotations:
+    {{- toYaml .Values.fhirServer.ingress.annotations | nindent 4 }}
+spec:
+  ingressClassName: alb
+  rules:
+  - host: {{ .Values.fhirServer.ingress.hostname }}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: fhir-server
+            port:
+              number: 8080
+  {{- if .Values.fhirServer.ingress.tls }}
+  tls:
+  - hosts:
+    - {{ .Values.fhirServer.ingress.hostname }}
+  {{- end }}
+{{- end }}
+---
+{{- if and .Values.fhirServer.enabled .Values.fhirServer.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fhir-server
+  namespace: {{ .Values.global.environment }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fhir-server
+  minReplicas: {{ .Values.fhirServer.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.fhirServer.autoscaling.maxReplicas }}
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: {{ .Values.fhirServer.autoscaling.targetCPU }}
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: {{ .Values.fhirServer.autoscaling.targetMemory }}
+{{- end }}
+---
+{{- if .Values.fhirServer.persistence.data.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fhir-server-data-pvc
+  namespace: {{ .Values.global.environment }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ .Values.fhirServer.persistence.data.storageClass | default .Values.global.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.fhirServer.persistence.data.size }}
+{{- end }}
+---
+{{- if .Values.fhirServer.persistence.logs.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fhir-server-logs-pvc
+  namespace: {{ .Values.global.environment }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ .Values.fhirServer.persistence.logs.storageClass | default .Values.global.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.fhirServer.persistence.logs.size }}
+{{- end }}

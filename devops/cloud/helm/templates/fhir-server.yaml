@@ -1,0 +1,75 @@
+{{- if .Values.fhirServer.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.fhirServer.name }}
+  labels:
+    app: {{ .Values.fhirServer.name }}
+    version: {{ .Chart.AppVersion }}
+spec:
+  replicas: {{ .Values.fhirServer.replicaCount }}
+  selector:
+    matchLabels:
+      app: {{ .Values.fhirServer.name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.fhirServer.name }}
+        version: {{ .Chart.AppVersion }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      containers:
+      - name: {{ .Values.fhirServer.name }}
+        image: "{{ .Values.imageRegistry.url }}/{{ .Values.fhirServer.image.repository }}:{{ .Values.fhirServer.image.tag }}"
+        imagePullPolicy: {{ .Values.imageRegistry.pullPolicy }}
+        ports:
+        - containerPort: {{ .Values.fhirServer.service.targetPort }}
+          name: http
+        env:
+        - name: SPRING_PROFILES_ACTIVE
+          value: {{ .Values.fhirServer.env.SPRING_PROFILES_ACTIVE }}
+        - name: SPRING_DATASOURCE_URL
+          value: "jdbc:postgresql://{{ .Values.postgresql.host }}:{{ .Values.postgresql.port }}/fhir"
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: postgresql-secret
+              key: username
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgresql-secret
+              key: password
+        - name: OAUTH2_ISSUER_URI
+          value: "https://{{ index .Values.ingress.hosts 0 \"host\" }}/auth/realms/clini"
+        - name: HAPI_FHIR_SERVER_ADDRESS
+          value: "https://{{ index .Values.ingress.hosts 0 \"host\" }}/fhir"
+        - name: HAPI_FHIR_SERVER_NAME
+          value: {{ .Values.fhirServer.env.HAPI_FHIR_SERVER_NAME }}
+        - name: HAPI_FHIR_CORS_ORIGINS
+          value: {{ .Values.fhirServer.env.HAPI_FHIR_CORS_ORIGINS }}
+        - name: HAPI_FHIR_PARTITIONING_MULTITENANCY_ENABLED
+          value: {{ .Values.fhirServer.env.HAPI_FHIR_PARTITIONING_MULTITENANCY_ENABLED | quote }}
+        resources:
+          {{- toYaml .Values.fhirServer.resources | nindent 10 }}
+        livenessProbe:
+          {{- toYaml .Values.fhirServer.livenessProbe | nindent 10 }}
+        readinessProbe:
+          {{- toYaml .Values.fhirServer.readinessProbe | nindent 10 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.fhirServer.name }}
+  labels:
+    app: {{ .Values.fhirServer.name }}
+spec:
+  type: {{ .Values.fhirServer.service.type }}
+  ports:
+  - port: {{ .Values.fhirServer.service.port }}
+    targetPort: {{ .Values.fhirServer.service.targetPort }}
+    protocol: TCP
+    name: http
+  selector:
+    app: {{ .Values.fhirServer.name }}
+{{- end }}

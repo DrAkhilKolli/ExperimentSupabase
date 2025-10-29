@@ -1,0 +1,19 @@
+apiVersion: v2
+name: clinivault
+description: A Helm chart for CliniVault Platform - Complete FHIR-compliant healthcare platform
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - fhir
+  - healthcare
+  - keycloak
+  - supabase
+  - mcp
+maintainers:
+  - name: Dr. Akhil Kolli
+    email: akhil@clinivault.com
+home: https://github.com/DrAkhilKolli/clinivault-platform
+sources:
+  - https://github.com/DrAkhilKolli/clinivault-platform
+dependencies: []

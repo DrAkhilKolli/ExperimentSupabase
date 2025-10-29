@@ -1,0 +1,210 @@
+{{- if .Values.fhirMcp.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fhir-mcp
+  namespace: {{ .Values.global.environment }}
+  labels:
+    app: fhir-mcp
+    app.kubernetes.io/name: fhir-mcp
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.fhirMcp.replicas }}
+  selector:
+    matchLabels:
+      app: fhir-mcp
+  template:
+    metadata:
+      labels:
+        app: fhir-mcp
+    spec:
+      containers:
+      - name: fhir-mcp
+        image: "{{ .Values.aws.ecrRegistry }}/{{ .Values.images.fhirMcp.repository }}:{{ .Values.images.fhirMcp.tag }}"
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: FHIR_BASE_URL
+          value: "http://fhir-server:8080/fhir"
+        - name: KEYCLOAK_SERVER_URL
+          value: "https://{{ .Values.keycloak.ingress.hostname }}"
+        - name: KEYCLOAK_REALM
+          value: "clini"
+        - name: KEYCLOAK_CLIENT_ID
+          value: "fhir-server"
+        - name: KEYCLOAK_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: clinivault-secrets
+              key: keycloak-client-secret
+        - name: CONTEXT_STORE_URL
+          value: "postgresql+asyncpg://fhir_mcp_user:$(DATABASE_PASSWORD)@supabase-db:5432/fhir_mcp"
+        - name: DATABASE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: clinivault-secrets
+              key: database-password
+        - name: SUPABASE_URL
+          value: "http://supabase-kong:8000"
+        - name: SUPABASE_SERVICE_ROLE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: clinivault-secrets
+              key: supabase-service-key
+        - name: STORAGE_BACKEND
+          value: "s3"
+        - name: STORAGE_S3_BUCKET
+          value: "clinivault-storage"
+        - name: STORAGE_S3_REGION
+          value: {{ .Values.aws.region | quote }}
+        - name: PORT
+          value: "8080"
+        - name: LOG_LEVEL
+          value: "INFO"
+        resources:
+          {{- toYaml .Values.fhirMcp.resources | nindent 10 }}
+        livenessProbe:
+          httpGet:
+            path: /api/v1/health
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /api/v1/health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+        volumeMounts:
+        - name: fhir-mcp-bulk
+          mountPath: /tmp/fhir-bulk
+        - name: fhir-mcp-logs
+          mountPath: /var/log/fhir-mcp
+      volumes:
+      - name: fhir-mcp-bulk
+        persistentVolumeClaim:
+          claimName: fhir-mcp-bulk-pvc
+      - name: fhir-mcp-logs
+        persistentVolumeClaim:
+          claimName: fhir-mcp-logs-pvc
+      serviceAccountName: fhir-mcp-sa
+{{- end }}
+---
+{{- if .Values.fhirMcp.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: fhir-mcp
+  namespace: {{ .Values.global.environment }}
+  labels:
+    app: fhir-mcp
+spec:
+  type: {{ .Values.fhirMcp.service.type }}
+  ports:
+  - port: {{ .Values.fhirMcp.service.port }}
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  selector:
+    app: fhir-mcp
+{{- end }}
+---
+{{- if and .Values.fhirMcp.enabled .Values.fhirMcp.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fhir-mcp
+  namespace: {{ .Values.global.environment }}
+  annotations:
+    {{- toYaml .Values.fhirMcp.ingress.annotations | nindent 4 }}
+spec:
+  ingressClassName: alb
+  rules:
+  - host: {{ .Values.fhirMcp.ingress.hostname }}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: fhir-mcp
+            port:
+              number: 8080
+  {{- if .Values.fhirMcp.ingress.tls }}
+  tls:
+  - hosts:
+    - {{ .Values.fhirMcp.ingress.hostname }}
+  {{- end }}
+{{- end }}
+---
+{{- if and .Values.fhirMcp.enabled .Values.fhirMcp.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fhir-mcp
+  namespace: {{ .Values.global.environment }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fhir-mcp
+  minReplicas: {{ .Values.fhirMcp.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.fhirMcp.autoscaling.maxReplicas }}
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: {{ .Values.fhirMcp.autoscaling.targetCPU }}
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: {{ .Values.fhirMcp.autoscaling.targetMemory }}
+{{- end }}
+---
+{{- if .Values.fhirMcp.persistence.bulk.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fhir-mcp-bulk-pvc
+  namespace: {{ .Values.global.environment }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ .Values.fhirMcp.persistence.bulk.storageClass | default .Values.global.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.fhirMcp.persistence.bulk.size }}
+{{- end }}
+---
+{{- if .Values.fhirMcp.persistence.logs.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fhir-mcp-logs-pvc
+  namespace: {{ .Values.global.environment }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ .Values.fhirMcp.persistence.logs.storageClass | default .Values.global.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.fhirMcp.persistence.logs.size }}
+{{- end }}
+---
+{{- if .Values.fhirMcp.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fhir-mcp-sa
+  namespace: {{ .Values.global.environment }}
+  annotations:
+    eks.amazonaws.com/role-arn: "arn:aws:iam::{{ .Values.aws.accountId }}:role/fhir-mcp-s3-role"
+{{- end }}

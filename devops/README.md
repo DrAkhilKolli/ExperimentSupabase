@@ -1,283 +1,440 @@
-# CliniVault DevOps Infrastructure
+# CliniVault DevOps
 
-This directory contains all infrastructure-as-code, Kubernetes manifests, CI/CD pipelines, and deployment configurations for the CliniVault healthcare platform.
+This directory contains all deployment configurations, scripts, and documentation for the CliniVault platform.
 
 ## 📁 Directory Structure
 
 ```
 devops/
-├── terraform/              # AWS infrastructure (EKS, RDS, S3, VPC, IAM)
-├── k8s/                    # Kubernetes manifests
-│   ├── base/              # Base Kubernetes resources
-│   └── overlays/          # Environment-specific overlays
-│       ├── production/
-│       └── staging/
-├── grafana/               # Grafana dashboards and provisioning
-├── .env.*.template        # Environment variable templates
-├── docker-compose.yml     # Local development stack
-├── init-db.sql           # Database initialization
-├── init-storage-buckets.sql # Storage schema and RLS policies
-├── AWS_EKS_DEPLOYMENT_GUIDE.md # Comprehensive deployment guide
-└── DEPLOYMENT_QUICKSTART.md   # Quick start guide
+├── local/                          # Local development deployment
+│   ├── LOCAL_DEPLOYMENT_GUIDE.md  # Complete local setup guide
+│   ├── docker-compose.yml          # Main compose file
+│   ├── .env.example                # Environment template
+│   ├── kong.yml                    # API Gateway config
+│   ├── prometheus.yml              # Metrics collection
+│   ├── alertmanager.yml            # Alert routing
+│   ├── functions/                  # Edge functions
+│   ├── keycloak-config/            # Realm configurations
+│   ├── fhir-config/                # FHIR server config
+│   └── grafana/                    # Dashboards
+│
+├── cloud/                          # Cloud production deployment
+│   ├── CLOUD_DEPLOYMENT_GUIDE.md  # Complete AWS EKS guide
+│   ├── helm/                       # Helm charts
+│   │   └── clinivault/
+│   │       ├── Chart.yaml
+│   │       ├── values.yaml
+│   │       ├── values-production.yaml
+│   │       └── templates/
+│   ├── kubernetes/                 # Raw K8s manifests
+│   ├── cloudformation/             # AWS CFN templates
+│   ├── monitoring/                 # Cloud monitoring
+│   └── security/                   # Network policies, RBAC
+│
+├── scripts/                        # Utility scripts
+│   ├── build-all.sh               # Build & push all images
+│   ├── test-integration.sh        # Integration tests
+│   └── start-stack.sh             # Quick local start
+│
+└── monitoring/                     # Monitoring configs
+    ├── prometheus.yml
+    ├── alert_rules.yml
+    ├── alertmanager.yml
+    └── grafana/
+
 ```
 
 ## 🚀 Quick Start
 
-### Local Development (Docker Compose)
+### Local Development
+
+**Prerequisites**: Docker Desktop (8GB+ RAM), Docker Compose v2.0+
 
 ```bash
+# Navigate to local directory
+cd devops/local
+
+# Copy environment template
+cp .env.example .env
+
 # Start all services
 docker-compose up -d
 
-# Check service health
+# Check status
 docker-compose ps
 
 # View logs
-docker-compose logs -f fhir-mcp
-
-# Stop all services
-docker-compose down
+docker-compose logs -f
 ```
 
-### AWS EKS Production Deployment
+**Access Services**:
+- Supabase Studio: http://localhost:54323
+- Keycloak Admin: http://localhost:8080 (admin/admin)
+- FHIR Server: http://localhost:8090/fhir
+- FHIR-MCP API: http://localhost:8100/api/v1
+- Grafana: http://localhost:3001 (admin/admin)
+- MinIO Console: http://localhost:9001 (minioadmin/minioadmin)
 
-See [DEPLOYMENT_QUICKSTART.md](./DEPLOYMENT_QUICKSTART.md) for a quick deployment guide, or [AWS_EKS_DEPLOYMENT_GUIDE.md](./AWS_EKS_DEPLOYMENT_GUIDE.md) for comprehensive documentation.
+**Read the full guide**: [Local Deployment Guide](local/LOCAL_DEPLOYMENT_GUIDE.md)
 
-**Quick Steps:**
+### Cloud Production
 
-1. **Prerequisites**: AWS account, domain name, required tools installed
-2. **Configure**: Copy `.env.production.template` and fill in values
-3. **Deploy Infrastructure**: Run Terraform to create EKS cluster and resources
-4. **Build & Push Image**: Build Docker image and push to ECR
-5. **Deploy Application**: Apply Kubernetes manifests
-6. **Configure DNS**: Point domains to load balancer
-7. **Verify**: Test all endpoints and SSL certificates
+**Prerequisites**: AWS CLI, kubectl, eksctl, Helm 3.12+
 
-Estimated deployment time: **30-40 minutes**
-
-## 📦 What Gets Deployed
-
-### Local Development Stack (Docker Compose)
-
-- **PostgreSQL**: Database with multiple schemas (port 5432)
-- **HAPI FHIR Server**: FHIR R4 implementation (port 8090)
-- **FHIR-MCP**: MCP protocol server (port 8100)
-- **Keycloak**: Identity and access management (port 8080)
-- **Supabase**: Complete backend stack (Kong, Auth, Storage, Realtime, etc.)
-- **MinIO**: S3-compatible object storage (ports 9000/9001)
-- **Prometheus**: Metrics collection (port 9090)
-- **Grafana**: Monitoring dashboards (port 3001)
-- **Alertmanager**: Alert routing (port 9093)
-
-### Cloud Infrastructure (Terraform)
-
-The realm is **automatically imported** on startup with:
-- **Clients**: frontend-app, fhir-mcp, ibm-fhir
-- **Roles**: doctor, nurse, patient, admin
-- **SMART scopes**: launch, patient/*.read, user/*.read, fhirUser
-- **Test users**: doctor1, nurse1, patient1, admin
-
-### Test Credentials
-
-| Username  | Password   | Role    |
-|-----------|------------|---------|
-| doctor1   | doctor123  | doctor  |
-| nurse1    | nurse123   | nurse   |
-| patient1  | patient123 | patient |
-| admin     | admin123   | admin   |
-
-📖 **See [SMART_ON_FHIR_INTEGRATION.md](./SMART_ON_FHIR_INTEGRATION.md) for complete integration guide**
-
-## Database Setup
-
-The system automatically creates:
-- **keycloak schema**: Isolated schema for Keycloak data
-- **fhir schema**: Isolated schema for FHIR resources
-- **keycloak_user**: Database user with access only to keycloak schema
-- **fhir_user**: Database user with access only to fhir schema
-
-### Manual Database Access
 ```bash
-# Connect as postgres superuser
-docker compose exec supabase-db psql -U postgres
+# Navigate to cloud directory
+cd devops/cloud
 
-# Connect as keycloak user
-docker compose exec supabase-db psql -U keycloak_user -d postgres
+# Build and push images
+cd ../scripts
+./build-all.sh
 
-# Connect as fhir user
-docker compose exec supabase-db psql -U fhir_user -d postgres
+# Deploy to EKS with Helm
+cd ../cloud/helm
+helm install clinivault ./clinivault \
+  --namespace production \
+  --create-namespace \
+  --values clinivault/values-production.yaml
 ```
 
+**Read the full guide**: [Cloud Deployment Guide](cloud/CLOUD_DEPLOYMENT_GUIDE.md)
 
-- **EKS Cluster**: Kubernetes 1.28 with managed node groups
-- **VPC**: 3 AZs with public, private, and database subnets
-- **RDS PostgreSQL**: Multi-AZ with automated backups
-- **S3 Buckets**: Storage, logs, backups
-- **ECR**: Container registry for Docker images
-- **IAM Roles**: Service accounts with IRSA
-- **KMS Keys**: Encryption for secrets, RDS, S3, EBS
-- **Security Groups**: Network isolation and firewall rules
+## 📚 Documentation
 
-### Kubernetes Applications
+### Deployment Guides
+- **[Local Deployment](local/LOCAL_DEPLOYMENT_GUIDE.md)** - Complete guide for Docker Compose local development
+- **[Cloud Deployment](cloud/CLOUD_DEPLOYMENT_GUIDE.md)** - Complete guide for AWS EKS production deployment
 
-- **FHIR Server**: HAPI FHIR R4 (2 replicas)
-- **FHIR-MCP**: MCP protocol server (3 replicas with HPA)
-- **Keycloak**: Identity and access management (2 replicas)
-- **Supabase**: Complete backend stack (Kong, Auth, Storage, Realtime, etc.)
-- **MinIO**: S3-compatible object storage
-- **Prometheus**: Metrics collection and alerting
-- **Grafana**: Monitoring dashboards
-- **Alertmanager**: Alert routing and notifications
-- **nginx-ingress**: Ingress controller with SSL/TLS
-- **cert-manager**: Automatic SSL certificate management
-- **external-secrets**: AWS Secrets Manager integration
+### Build & CI/CD
+- **[Docker Build Guide](DOCKER_BUILD_GUIDE.md)** - Custom image building and ECR registry
+- **[GitHub Actions](../.github/workflows/build-and-push.yml)** - Automated CI/CD pipeline
 
-## 🔐 Security Features
+### Architecture
+- **Local Architecture**: 7-layer Docker Compose stack with Supabase, Keycloak, FHIR, monitoring
+- **Cloud Architecture**: Kubernetes-based with EKS, RDS, S3, ALB, autoscaling
 
-- **Encryption at Rest**: All data encrypted (RDS, S3, EBS, Secrets Manager)
-- **Encryption in Transit**: SSL/TLS for all public endpoints
-- **Network Isolation**: Private subnets, security groups, network policies
-- **IAM Roles**: Least privilege access with IRSA
-- **Secret Management**: AWS Secrets Manager with automatic rotation
-- **Audit Logging**: EKS audit logs, RDS logs, VPC flow logs
-- **Security Scanning**: Trivy, Checkov, Bandit in CI/CD
-- **HIPAA Compliance**: Configured for healthcare data requirements
+## 🏗️ Architecture Overview
 
-## 📊 Monitoring & Observability
+### Local Development Stack
 
-Access Grafana at `http://localhost:3001` (local) or `https://grafana.yourdomain.com` (production).
+```
+┌─────────────────────────────────────────────┐
+│  Layer 7: Monitoring (Prometheus, Grafana) │
+├─────────────────────────────────────────────┤
+│  Layer 6: FHIR-MCP (Model Context Protocol)│
+├─────────────────────────────────────────────┤
+│  Layer 5: Edge Functions                    │
+├─────────────────────────────────────────────┤
+│  Layer 4: Auth Integration (Keycloak SSO)   │
+├─────────────────────────────────────────────┤
+│  Layer 3: FHIR Server (HAPI FHIR)          │
+├─────────────────────────────────────────────┤
+│  Layer 2: Keycloak (Identity Management)    │
+├─────────────────────────────────────────────┤
+│  Layer 1: Supabase Core (Database, Storage) │
+└─────────────────────────────────────────────┘
+```
 
-Default credentials: admin / admin
+### Cloud Production Architecture
 
-### Available Dashboards
+```
+Route 53 → ALB → EKS Cluster (Multi-AZ)
+                  ├── FHIR Server (HPA: 2-20)
+                  ├── Keycloak (HPA: 2-10)
+                  ├── FHIR-MCP (HPA: 3-20)
+                  └── Supabase Stack
+                  ↓
+                AWS Services
+                  ├── RDS PostgreSQL (Multi-AZ)
+                  ├── S3 (Storage & Backups)
+                  └── ECR (Container Registry)
+```
 
-- **Infrastructure Overview**: Node metrics, resource usage
-- **EKS Cluster**: Pod health, deployment status  
-- **PostgreSQL Performance**: Query stats, connections, replication lag
-- **FHIR Server**: Request rates, response times, errors
-- **FHIR-MCP**: API metrics, MCP protocol stats
-- **Storage**: S3/MinIO usage, file operations
+## 🛠️ Key Components
 
-## 🗄️ Backup & Disaster Recovery
+### Core Services
 
-### Automated Backups
+1. **Supabase Core**
+   - PostgreSQL database
+   - Kong API Gateway
+   - PostgREST (Auto REST API)
+   - Realtime WebSocket
+   - Storage API
+   - Auth Service (GoTrue)
+   - Studio (Admin UI)
 
-- **RDS**: Daily snapshots with 30-day retention
-- **Kubernetes**: Daily Velero backups with 30-day retention
-- **Application Data**: Daily to S3 with 7-year retention (HIPAA)
+2. **Keycloak**
+   - Identity & Access Management
+   - OAuth2/OIDC provider
+   - Custom CliniVault theme
+   - Realm auto-import
 
-### Recovery Procedures
+3. **FHIR Server**
+   - Custom HAPI FHIR build
+   - PostgreSQL backend
+   - Keycloak OAuth2 integration
+   - FHIR R4 API
 
-- **RTO**: 4 hours (Recovery Time Objective)
-- **RPO**: 1 hour (Recovery Point Objective)
+4. **FHIR-MCP**
+   - Model Context Protocol
+   - FHIR resource management
+   - Clinical Decision Support
+   - Bulk operations
+   - Terminology services
 
-## 💰 Cost Estimates
+5. **Storage**
+   - MinIO (Local S3-compatible)
+   - AWS S3 (Production)
 
-### Production Environment: ~$900-1200/month
+6. **Monitoring**
+   - Prometheus (metrics)
+   - Grafana (dashboards)
+   - Alertmanager (notifications)
+   - CloudWatch (AWS)
 
-| Component | Cost/Month |
-|-----------|-----------|
-| EKS Control Plane | $72 |
-| EC2 Nodes (3x t3.xlarge) | $300-400 |
-| RDS Multi-AZ (db.r6g.xlarge) | $300-350 |
-| Storage (EBS + S3) | $150-200 |
-| Data Transfer | $50-100 |
-| Load Balancers | $20-40 |
+## 🔐 Security
 
-### Staging Environment: ~$350-450/month
+### Local Development
+- Default passwords in `.env` file
+- Self-signed certificates
+- No production secrets
 
-## 📝 Documentation
+### Cloud Production
+- AWS Secrets Manager
+- IRSA (IAM Roles for Service Accounts)
+- Network policies
+- Pod Security Standards
+- ACM certificates
+- Security groups
+- Encryption at rest (EBS, S3, RDS)
 
-- **[AWS_EKS_DEPLOYMENT_GUIDE.md](./AWS_EKS_DEPLOYMENT_GUIDE.md)**: Complete deployment guide
-- **[DEPLOYMENT_QUICKSTART.md](./DEPLOYMENT_QUICKSTART.md)**: Quick start guide
-- **[STEP7_MONITORING_AUTOSCALING.md](./STEP7_MONITORING_AUTOSCALING.md)**: Monitoring setup
-- **[FILE_SHARING_GUIDE.md](./FILE_SHARING_GUIDE.md)**: File sharing management
+## 📊 Monitoring
 
-## 🔧 Maintenance
+### Metrics Collected
+- FHIR API requests & latency
+- Keycloak authentication events
+- Database connections & performance
+- Container resource usage
+- Application health checks
 
-### Regular Tasks
+### Dashboards
+- CliniVault Overview
+- FHIR Server Performance
+- Database Performance
+- Container Resources
+- Kubernetes Cluster Health
 
-- **Daily**: Monitor dashboards, review alerts
-- **Weekly**: Review logs, check backups, security scans
-- **Monthly**: Update images, rotate secrets, test DR, optimize costs
+### Alerts
+- Service down
+- High error rate
+- Resource exhaustion
+- Database connection issues
+- Certificate expiration
+
+## 🔧 Configuration
+
+### Environment Variables
+
+**Local** (`.env` file):
+```bash
+# Database
+POSTGRES_PASSWORD=devpassword123
+
+# Keycloak
+KEYCLOAK_ADMIN=admin
+KEYCLOAK_ADMIN_PASSWORD=admin
+
+# JWT
+JWT_SECRET=super-secret-jwt-token-32-chars
+
+# Supabase Keys (dev only)
+SUPABASE_ANON_KEY=eyJ...
+SUPABASE_SERVICE_KEY=eyJ...
+```
+
+**Cloud** (Kubernetes Secrets):
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: clinivault-secrets
+type: Opaque
+data:
+  database-password: <base64>
+  keycloak-admin-password: <base64>
+  jwt-secret: <base64>
+```
+
+## 🧪 Testing
+
+### Local Testing
+
+```bash
+# Run integration tests
+./devops/scripts/test-integration.sh
+
+# Test specific service
+docker-compose exec fhir-mcp pytest tests/ -v
+
+# Check service health
+curl http://localhost:8090/fhir/metadata
+curl http://localhost:8100/api/v1/health
+```
+
+### Production Testing
+
+```bash
+# Smoke tests after deployment
+kubectl run -it --rm debug \
+  --image=curlimages/curl \
+  --restart=Never \
+  -- curl https://fhir.clinivault.com/fhir/metadata
+
+# Load testing
+k6 run devops/cloud/tests/load-test.js
+```
+
+## 📦 Image Registry
+
+### Local Development
+- Images built locally from source
+- No registry required
+
+### Cloud Production
+- Amazon ECR (Elastic Container Registry)
+- Three repositories:
+  - `clinivault/hapi-fhir-server`
+  - `clinivault/keycloak`
+  - `clinivault/fhir-mcp`
+- Image scanning enabled
+- Vulnerability reports in AWS Security Hub
+
+### Building Images
+
+```bash
+# Build all images locally
+cd devops/scripts
+./build-all.sh
+
+# Or use GitHub Actions
+# Push to main branch → automatic build & deploy
+```
+
+## 🚦 CI/CD Pipeline
+
+### GitHub Actions Workflow
+
+**Triggers**:
+- Push to `main` → Deploy to production
+- Push to `develop` → Deploy to staging
+- Pull request → Build & test
+- Manual dispatch → Custom version
+
+**Jobs**:
+1. **build-fhir-server** - Maven build, test, Trivy scan, push to ECR
+2. **build-keycloak** - Docker build, Trivy scan, push to ECR
+3. **build-fhir-mcp** - Python test with pytest & coverage, Trivy scan, push to ECR
+4. **deploy-production** - Helm upgrade to EKS, smoke tests, Slack notification
+
+**Security**:
+- OIDC authentication to AWS (no access keys)
+- Trivy security scanning
+- SARIF upload to GitHub Security
+- Secrets stored in GitHub Secrets
+
+## 🔄 Scaling
+
+### Horizontal Pod Autoscaling (HPA)
+
+```yaml
+fhirServer:
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 20
+    targetCPU: 70
+    targetMemory: 80
+```
+
+### Cluster Autoscaling
+- Node groups scale from 3 to 10 nodes
+- Spot instances for non-critical workloads
+- Multi-AZ for high availability
+
+## 💾 Backup & Recovery
+
+### Database Backups
+- **RDS**: Automated daily backups (30-day retention)
+- **Local**: PostgreSQL dumps via cron
+
+### Application Backups
+- **Velero**: Kubernetes resource backups
+- **S3 Lifecycle**: Transition to Glacier after 90 days
+
+### Disaster Recovery
+- **RTO**: 4 hours
+- **RPO**: 15 minutes
+- Recovery tested quarterly
 
 ## 🆘 Troubleshooting
 
+### Common Issues
+
+**Services won't start**:
 ```bash
-# Check all resources
-kubectl get all -n clinivault
+# Check logs
+docker-compose logs <service>
 
-# View logs
-kubectl logs -f deployment/fhir-mcp -n clinivault
+# Check resources
+docker stats
 
-# Debug pod
-kubectl describe pod POD_NAME -n clinivault
+# Restart service
+docker-compose restart <service>
 ```
 
-See [AWS_EKS_DEPLOYMENT_GUIDE.md](./AWS_EKS_DEPLOYMENT_GUIDE.md#troubleshooting) for detailed troubleshooting.
+**Database connection errors**:
+```bash
+# Verify DB is running
+docker-compose ps supabase-db
+
+# Check credentials
+grep POSTGRES .env
+
+# Test connection
+docker-compose exec supabase-db psql -U postgres -d postgres
+```
+
+**Out of memory**:
+```bash
+# Increase Docker Desktop memory
+# Settings → Resources → Memory: 8GB+
+
+# Or stop unused services
+docker-compose stop monitoring
+```
+
+**For detailed troubleshooting**, see:
+- [Local Troubleshooting](local/LOCAL_DEPLOYMENT_GUIDE.md#troubleshooting)
+- [Cloud Troubleshooting](cloud/CLOUD_DEPLOYMENT_GUIDE.md#troubleshooting)
+
+## 📞 Support
+
+- **Issues**: https://github.com/DrAkhilKolli/clinivault-platform/issues
+- **Discussions**: https://github.com/DrAkhilKolli/clinivault-platform/discussions
+- **Email**: devops@clinivault.com
+- **Documentation**: https://docs.clinivault.com
+
+## 📝 License
+
+CliniVault Platform - Copyright © 2024 Dr. Akhil Kolli
+
+## 🤝 Contributing
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for development setup and contribution guidelines.
 
 ---
 
-**For complete deployment instructions, see [AWS_EKS_DEPLOYMENT_GUIDE.md](./AWS_EKS_DEPLOYMENT_GUIDE.md)**
-
-
-## Access Points
-
-- **Frontend**: http://localhost:3000
-- **Keycloak Admin**: http://localhost:8080 (admin/admin)
-- **IBM FHIR Server**: https://localhost:9443/fhir-server/api/v4
-- **FHIR-MCP API**: http://localhost:8000
-- **Database**: localhost:5432 (postgres/postgres)
-
-## Health Checks
-
-All services include health checks for proper startup sequencing:
-- Database readiness check
-- Keycloak availability check
-- IBM FHIR Server metadata endpoint check
-
-## Volumes
-
-- `supabase_data`: Persistent PostgreSQL data storage
-- `fhir_data`: IBM FHIR Server data and configuration
-
-## Network
-
-All services communicate through the `internal` bridge network with proper service dependencies.
-
-## Security Features
-
-- **Schema Isolation**: Separate schemas for different services
-- **User Privilege Separation**: Each service has its own database user
-- **Restricted Access**: Users cannot access public schema or other schemas
-- **Health Monitoring**: Comprehensive health checks for all services
-
-## Development
-
-### Rebuild Services
-```bash
-docker compose up --build
-```
-
-### View Logs
-```bash
-# All services
-docker compose logs -f
-
-# Specific service
-docker compose logs -f keycloak
-```
-
-### Service Status
-```bash
-docker compose ps
-```
-
-## Production Deployment
-
-For production, consider:
-1. Using external managed databases
-2. Implementing proper TLS certificates
-3. Setting up proper backup strategies
-4. Using Docker secrets for sensitive data
-5. Implementing monitoring and alerting
+**Quick Links**:
+- [Local Deployment Guide](local/LOCAL_DEPLOYMENT_GUIDE.md)
+- [Cloud Deployment Guide](cloud/CLOUD_DEPLOYMENT_GUIDE.md)
+- [Docker Build Guide](DOCKER_BUILD_GUIDE.md)
+- [GitHub Actions](../.github/workflows/build-and-push.yml)

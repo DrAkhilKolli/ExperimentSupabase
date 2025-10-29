@@ -1,0 +1,346 @@
+# Default values for clinivault
+# This is a YAML-formatted file.
+# Declare variables to be passed into your templates.
+
+global:
+  imagePullPolicy: IfNotPresent
+  storageClass: gp3
+  domain: clinivault.com
+  environment: production
+
+# AWS Configuration
+aws:
+  region: us-east-1
+  accountId: "123456789012"
+  ecrRegistry: "123456789012.dkr.ecr.us-east-1.amazonaws.com"
+
+# Image Configuration
+images:
+  fhirServer:
+    repository: clinivault/hapi-fhir-server
+    tag: "latest"
+  keycloak:
+    repository: clinivault/keycloak
+    tag: "latest"
+  fhirMcp:
+    repository: clinivault/fhir-mcp
+    tag: "latest"
+  supabaseDb:
+    repository: supabase/postgres
+    tag: "15.1.0.147"
+  supabaseStorage:
+    repository: supabase/storage-api
+    tag: "v0.46.4"
+  supabaseAuth:
+    repository: supabase/gotrue
+    tag: "v2.143.0"
+  supabaseRest:
+    repository: postgrest/postgrest
+    tag: "v12.0.1"
+  supabaseRealtime:
+    repository: supabase/realtime
+    tag: "v2.25.50"
+  kong:
+    repository: kong
+    tag: "2.8.1"
+  minio:
+    repository: minio/minio
+    tag: "latest"
+
+# PostgreSQL Database
+postgresql:
+  enabled: true
+  name: supabase-db
+  replicas: 1
+  resources:
+    requests:
+      memory: "2Gi"
+      cpu: "1000m"
+    limits:
+      memory: "4Gi"
+      cpu: "2000m"
+  persistence:
+    enabled: true
+    size: 50Gi
+    storageClass: gp3
+  auth:
+    postgresPassword: "changeme-production-password"
+    database: postgres
+  backup:
+    enabled: true
+    schedule: "0 2 * * *"
+    retention: 7
+
+# Keycloak - Identity & Access Management
+keycloak:
+  enabled: true
+  replicas: 2
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "500m"
+    limits:
+      memory: "2Gi"
+      cpu: "1000m"
+  auth:
+    adminUser: admin
+    adminPassword: "changeme-keycloak-admin"
+  service:
+    type: ClusterIP
+    port: 8080
+  ingress:
+    enabled: true
+    hostname: auth.clinivault.com
+    tls: true
+    annotations:
+      kubernetes.io/ingress.class: alb
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:123456789012:certificate/xxx"
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPU: 70
+    targetMemory: 80
+
+# FHIR Server
+fhirServer:
+  enabled: true
+  replicas: 2
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "1000m"
+    limits:
+      memory: "2Gi"
+      cpu: "2000m"
+  persistence:
+    data:
+      enabled: true
+      size: 20Gi
+    logs:
+      enabled: true
+      size: 10Gi
+  service:
+    type: ClusterIP
+    port: 8080
+  ingress:
+    enabled: true
+    hostname: fhir.clinivault.com
+    tls: true
+    annotations:
+      kubernetes.io/ingress.class: alb
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:123456789012:certificate/xxx"
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 20
+    targetCPU: 70
+    targetMemory: 80
+  env:
+    javaOpts: "-Xms512m -Xmx2048m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+
+# FHIR-MCP Server
+fhirMcp:
+  enabled: true
+  replicas: 3
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "500m"
+    limits:
+      memory: "4Gi"
+      cpu: "2000m"
+  persistence:
+    bulk:
+      enabled: true
+      size: 50Gi
+    logs:
+      enabled: true
+      size: 10Gi
+  service:
+    type: ClusterIP
+    port: 8080
+  ingress:
+    enabled: true
+    hostname: mcp.clinivault.com
+    tls: true
+    annotations:
+      kubernetes.io/ingress.class: alb
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:123456789012:certificate/xxx"
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 20
+    targetCPU: 70
+    targetMemory: 80
+
+# Supabase Kong API Gateway
+kong:
+  enabled: true
+  replicas: 2
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "500m"
+  service:
+    type: ClusterIP
+    port: 8000
+  ingress:
+    enabled: true
+    hostname: api.clinivault.com
+    tls: true
+
+# Supabase Auth (GoTrue)
+supabaseAuth:
+  enabled: true
+  replicas: 2
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "250m"
+    limits:
+      memory: "512Mi"
+      cpu: "500m"
+  service:
+    type: ClusterIP
+    port: 9999
+
+# Supabase REST (PostgREST)
+supabaseRest:
+  enabled: true
+  replicas: 2
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "1000m"
+  service:
+    type: ClusterIP
+    port: 3000
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPU: 70
+
+# Supabase Realtime
+supabaseRealtime:
+  enabled: true
+  replicas: 2
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "2Gi"
+      cpu: "1000m"
+  service:
+    type: ClusterIP
+    port: 4000
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPU: 70
+
+# Supabase Storage
+supabaseStorage:
+  enabled: true
+  replicas: 2
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "2Gi"
+      cpu: "1000m"
+  persistence:
+    enabled: true
+    size: 100Gi
+  service:
+    type: ClusterIP
+    port: 5000
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPU: 70
+
+# MinIO - S3-Compatible Storage (for development)
+# For production, use AWS S3 instead
+minio:
+  enabled: false  # Disabled in production, use AWS S3
+  replicas: 1
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "2Gi"
+      cpu: "1000m"
+  persistence:
+    enabled: true
+    size: 100Gi
+  service:
+    type: ClusterIP
+    port: 9000
+  auth:
+    rootUser: minioadmin
+    rootPassword: minioadmin
+
+# Monitoring
+monitoring:
+  enabled: true
+  prometheus:
+    enabled: true
+    retention: 30d
+    storageSize: 50Gi
+  grafana:
+    enabled: true
+    adminPassword: "changeme-grafana-admin"
+    persistence:
+      enabled: true
+      size: 10Gi
+  alertmanager:
+    enabled: true
+    persistence:
+      enabled: true
+      size: 5Gi
+
+# Security
+security:
+  podSecurityPolicy:
+    enabled: true
+  networkPolicy:
+    enabled: true
+  secrets:
+    jwtSecret: "super-secret-jwt-token-with-at-least-32-characters-long"
+    keycloakClientSecret: "changeme-keycloak-client-secret"
+    databasePassword: "changeme-database-password"
+
+# Backup and Disaster Recovery
+backup:
+  enabled: true
+  schedule: "0 2 * * *"
+  retention: 30
+  s3:
+    bucket: clinivault-backups
+    region: us-east-1
+
+# High Availability
+highAvailability:
+  enabled: true
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1

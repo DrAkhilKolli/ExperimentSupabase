@@ -324,14 +324,14 @@ jobs:
         env:
           IMAGE_TAG: ${{ github.event.inputs.version || github.sha }}
         run: |
-          helm upgrade --install clinivault ./devops/helm/clinivault \
-            --namespace clinivault \
+          helm upgrade --install clinivault ./devops/cloud/helm/clinivault \
+            --namespace production \
             --create-namespace \
-            --set fhirServer.image.tag=$IMAGE_TAG \
-            --set keycloak.image.tag=$IMAGE_TAG \
-            --set fhirMcp.image.tag=$IMAGE_TAG \
+            --set images.fhirServer.tag=$IMAGE_TAG \
+            --set images.keycloak.tag=$IMAGE_TAG \
+            --set images.fhirMcp.tag=$IMAGE_TAG \
             --set global.environment=production \
-            --values ./devops/helm/values-production.yaml \
+            --values ./devops/cloud/helm/clinivault/values-production.yaml \
             --wait --timeout 10m
       
       - name: Run smoke tests

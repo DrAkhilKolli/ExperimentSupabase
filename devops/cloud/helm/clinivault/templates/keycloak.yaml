@@ -1,0 +1,151 @@
+{{- if .Values.keycloak.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: {{ .Values.global.environment }}
+  labels:
+    app: keycloak
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.keycloak.replicas }}
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels:
+        app: keycloak
+    spec:
+      containers:
+      - name: keycloak
+        image: "{{ .Values.aws.ecrRegistry }}/{{ .Values.images.keycloak.repository }}:{{ .Values.images.keycloak.tag }}"
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        command: ["start", "--optimized", "--import-realm"]
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: KC_DB
+          value: "postgres"
+        - name: KC_DB_URL
+          value: "jdbc:postgresql://supabase-db:5432/keycloak"
+        - name: KC_DB_USERNAME
+          value: "postgres"
+        - name: KC_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: clinivault-secrets
+              key: database-password
+        - name: KEYCLOAK_ADMIN
+          value: {{ .Values.keycloak.auth.adminUser | quote }}
+        - name: KEYCLOAK_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: clinivault-secrets
+              key: keycloak-admin-password
+        - name: KC_HOSTNAME
+          value: {{ .Values.keycloak.ingress.hostname | quote }}
+        - name: KC_HOSTNAME_STRICT
+          value: "true"
+        - name: KC_HOSTNAME_STRICT_HTTPS
+          value: "true"
+        - name: KC_PROXY
+          value: "edge"
+        - name: KC_HTTP_ENABLED
+          value: "true"
+        - name: KC_HEALTH_ENABLED
+          value: "true"
+        resources:
+          {{- toYaml .Values.keycloak.resources | nindent 10 }}
+        livenessProbe:
+          httpGet:
+            path: /health/live
+            port: 8080
+          initialDelaySeconds: 90
+          periodSeconds: 30
+          timeoutSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health/ready
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 10
+          timeoutSeconds: 5
+{{- end }}
+---
+{{- if .Values.keycloak.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: {{ .Values.global.environment }}
+  labels:
+    app: keycloak
+spec:
+  type: {{ .Values.keycloak.service.type }}
+  ports:
+  - port: {{ .Values.keycloak.service.port }}
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  selector:
+    app: keycloak
+{{- end }}
+---
+{{- if and .Values.keycloak.enabled .Values.keycloak.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  namespace: {{ .Values.global.environment }}
+  annotations:
+    {{- toYaml .Values.keycloak.ingress.annotations | nindent 4 }}
+spec:
+  ingressClassName: alb
+  rules:
+  - host: {{ .Values.keycloak.ingress.hostname }}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: keycloak
+            port:
+              number: 8080
+  {{- if .Values.keycloak.ingress.tls }}
+  tls:
+  - hosts:
+    - {{ .Values.keycloak.ingress.hostname }}
+  {{- end }}
+{{- end }}
+---
+{{- if and .Values.keycloak.enabled .Values.keycloak.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: keycloak
+  namespace: {{ .Values.global.environment }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: keycloak
+  minReplicas: {{ .Values.keycloak.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.keycloak.autoscaling.maxReplicas }}
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: {{ .Values.keycloak.autoscaling.targetCPU }}
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: {{ .Values.keycloak.autoscaling.targetMemory }}
+{{- end }}

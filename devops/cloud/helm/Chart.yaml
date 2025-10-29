@@ -1,0 +1,19 @@
+apiVersion: v2
+name: clinivault
+description: CliniVault Platform - FHIR-based Healthcare Data Management System
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - fhir
+  - healthcare
+  - ehr
+  - keycloak
+  - supabase
+home: https://github.com/DrAkhilKolli/clinivault-platform
+sources:
+  - https://github.com/DrAkhilKolli/clinivault-platform
+maintainers:
+  - name: CliniVault Team
+    email: support@clinivault.com
+dependencies: []

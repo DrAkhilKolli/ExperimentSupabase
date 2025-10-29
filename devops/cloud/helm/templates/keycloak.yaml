@@ -1,0 +1,84 @@
+{{- if .Values.keycloak.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.keycloak.name }}
+  labels:
+    app: {{ .Values.keycloak.name }}
+    version: {{ .Chart.AppVersion }}
+spec:
+  replicas: {{ .Values.keycloak.replicaCount }}
+  selector:
+    matchLabels:
+      app: {{ .Values.keycloak.name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.keycloak.name }}
+        version: {{ .Chart.AppVersion }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      containers:
+      - name: {{ .Values.keycloak.name }}
+        image: "{{ .Values.imageRegistry.url }}/{{ .Values.keycloak.image.repository }}:{{ .Values.keycloak.image.tag }}"
+        imagePullPolicy: {{ .Values.imageRegistry.pullPolicy }}
+        ports:
+        - containerPort: {{ .Values.keycloak.service.targetPort }}
+          name: http
+        command: ["start", "--optimized", "--import-realm"]
+        env:
+        - name: KC_DB
+          value: {{ .Values.keycloak.env.KC_DB }}
+        - name: KC_DB_URL
+          value: "jdbc:postgresql://{{ .Values.postgresql.host }}:{{ .Values.postgresql.port }}/keycloak"
+        - name: KC_DB_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: postgresql-secret
+              key: username
+        - name: KC_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgresql-secret
+              key: password
+        - name: KEYCLOAK_ADMIN
+          valueFrom:
+            secretKeyRef:
+              name: keycloak-secret
+              key: admin-username
+        - name: KEYCLOAK_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: keycloak-secret
+              key: admin-password
+        - name: KC_HTTP_ENABLED
+          value: {{ .Values.keycloak.env.KC_HTTP_ENABLED | quote }}
+        - name: KC_HOSTNAME_STRICT
+          value: {{ .Values.keycloak.env.KC_HOSTNAME_STRICT | quote }}
+        - name: KC_PROXY
+          value: {{ .Values.keycloak.env.KC_PROXY }}
+        - name: KC_HEALTH_ENABLED
+          value: {{ .Values.keycloak.env.KC_HEALTH_ENABLED | quote }}
+        resources:
+          {{- toYaml .Values.keycloak.resources | nindent 10 }}
+        livenessProbe:
+          {{- toYaml .Values.keycloak.livenessProbe | nindent 10 }}
+        readinessProbe:
+          {{- toYaml .Values.keycloak.readinessProbe | nindent 10 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.keycloak.name }}
+  labels:
+    app: {{ .Values.keycloak.name }}
+spec:
+  type: {{ .Values.keycloak.service.type }}
+  ports:
+  - port: {{ .Values.keycloak.service.port }}
+    targetPort: {{ .Values.keycloak.service.targetPort }}
+    protocol: TCP
+    name: http
+  selector:
+    app: {{ .Values.keycloak.name }}
+{{- end }}
