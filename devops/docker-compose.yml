@@ -7,6 +7,8 @@ volumes:
   supabase-storage-data:
   fhir-mcp-bulk:
   fhir-mcp-logs:
+  fhir-server-data:
+  fhir-server-logs:
   minio-data:
   prometheus-data:
   grafana-data:
@@ -252,10 +254,13 @@ services:
       /bin/sh -c " echo 'Waiting for MinIO...'; sleep 10; /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin; /usr/bin/mc mb myminio/fhir-server --ignore-existing; /usr/bin/mc mb myminio/fhir-mcp --ignore-existing; /usr/bin/mc mb myminio/frontend-app --ignore-existing; /usr/bin/mc mb myminio/ai-agent --ignore-existing; echo 'Application buckets created'; /usr/bin/mc ilm add --expiry-days 90 --prefix 'temp/' myminio/fhir-server; /usr/bin/mc ilm add --expiry-days 90 --prefix 'temp/' myminio/fhir-mcp; /usr/bin/mc ilm add --expiry-days 90 --prefix 'temp/' myminio/frontend-app; /usr/bin/mc ilm add --expiry-days 90 --prefix 'temp/' myminio/ai-agent; echo 'MinIO setup complete'; exit 0; "
 
   keycloak:
+    build:
+      context: ../keycloak-main
+      dockerfile: Dockerfile
+    image: ${AWS_ACCOUNT_ID:-local}.dkr.ecr.${AWS_REGION:-us-east-1}.amazonaws.com/clinivault/keycloak:${VERSION:-latest}
     container_name: keycloak
-    image: quay.io/keycloak/keycloak:24.0
     restart: unless-stopped
-    command: start-dev
+    command: start --optimized --import-realm
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://supabase-db:5432/keycloak
@@ -290,39 +295,60 @@ services:
 
   # ============================================================================
   # STEP 3: FHIR Server - HL7 FHIR R4 API (Uses Supabase DB + Keycloak Auth)
+  # Custom Build from FHIR-main
   # ============================================================================
 
   fhir-server:
+    build:
+      context: ../FHIR-main
+      dockerfile: Dockerfile
+    image: ${AWS_ACCOUNT_ID:-local}.dkr.ecr.${AWS_REGION:-us-east-1}.amazonaws.com/clinivault/hapi-fhir-server:${VERSION:-latest}
     container_name: fhir-server
-    image: hapiproject/hapi:latest
     restart: unless-stopped
     environment:
-      # Spring Profile (production or development)
-      SPRING_PROFILES_ACTIVE: default
-      # Database Configuration (overrides from application.yml)
+      # Spring Profile
+      SPRING_PROFILES_ACTIVE: docker
+      SERVER_PORT: 8080
+
+      # Database Configuration
       SPRING_DATASOURCE_URL: jdbc:postgresql://supabase-db:5432/fhir
       SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: devpassword123
-      # OAuth2 Configuration (overrides from application.yml)
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+      SPRING_JPA_PROPERTIES_HIBERNATE_DIALECT: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgres94Dialect
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+
+      # OAuth2 Configuration
       OAUTH2_ISSUER_URI: http://keycloak:8080/realms/clini
       OAUTH2_JWK_SET_URI: http://keycloak:8080/realms/clini/protocol/openid-connect/certs
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://keycloak:8080/realms/clini
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/clini/protocol/openid-connect/certs
+
       # HAPI FHIR Configuration
       HAPI_FHIR_SERVER_ADDRESS: http://localhost:8090/fhir
       HAPI_FHIR_SERVER_NAME: CliniVault FHIR Server
       HAPI_FHIR_CORS_ORIGINS: "*"
       HAPI_FHIR_TENANT_STRATEGY: URL_BASED
       HAPI_FHIR_ALLOW_MULTIPLE_DELETE: "false"
-      # JVM Options for production
+      HAPI_FHIR_PARTITIONING_MULTITENANCY_ENABLED: "true"
+      HAPI_FHIR_PARTITIONING_DEFAULT_PARTITION_ID: DEFAULT
+
+      # Performance
+      HAPI_FHIR_REUSE_CACHED_SEARCH_RESULTS_MILLIS: 60000
+
+      # Metrics
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,metrics,prometheus
+      MANAGEMENT_METRICS_EXPORT_PROMETHEUS_ENABLED: "true"
+
+      # JVM Options
       JAVA_OPTS: >-
-        -Xms512m -Xmx2048m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Dspring.config.location=file:/app/config/application.yml
+        -Xms512m  -Xmx2048m  -XX:+UseG1GC  -XX:MaxGCPauseMillis=200  -XX:+HeapDumpOnOutOfMemoryError  -XX:HeapDumpPath=/app/logs/heapdump.hprof  -Dspring.config.location=file:/app/config/application.yml
     ports:
       - "8090:8080"
     volumes:
-      # Mount comprehensive configuration and interceptors
       - ./fhir-config/application.yml:/app/config/application.yml:ro
-      - ./fhir-config/KeycloakAuthorizationInterceptor.java:/app/src/main/java/ca/uhn/fhir/jpa/starter/KeycloakAuthorizationInterceptor.java:ro
-      - ./fhir-config/MultiTenantPartitionInterceptor.java:/app/src/main/java/ca/uhn/fhir/jpa/starter/MultiTenantPartitionInterceptor.java:ro
-      - ./fhir-config/FhirServerConfig.java:/app/src/main/java/ca/uhn/fhir/jpa/starter/FhirServerConfig.java:ro
+      - fhir-server-data:/app/data
+      - fhir-server-logs:/app/logs
     networks:
       - clinivault
     healthcheck:
@@ -336,6 +362,14 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          cpus: '1.0'
+          memory: 1G
 
   # ============================================================================
   # STEP 4: Supabase Auth with Keycloak SSO Integration

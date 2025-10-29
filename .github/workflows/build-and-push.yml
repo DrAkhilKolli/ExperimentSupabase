@@ -1,0 +1,403 @@
+name: Build and Push Docker Images to ECR
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'FHIR-main/**'
+      - 'FHIR-MCP/**'
+      - 'keycloak-main/**'
+      - 'CliniDeskUI-main/**'
+      - 'devops/**'
+      - '.github/workflows/build-and-push.yml'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g., v1.0.0)'
+        required: false
+        default: 'latest'
+      deploy:
+        description: 'Deploy to EKS after build'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com
+
+jobs:
+  # ==========================================================================
+  # Build HAPI FHIR Server
+  # ==========================================================================
+  build-fhir-server:
+    name: Build HAPI FHIR Server
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+      security-events: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
+      
+      - name: Cache Maven packages
+        uses: actions/cache@v3
+        with:
+          path: ~/.m2
+          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-m2
+      
+      - name: Build with Maven
+        working-directory: ./FHIR-main
+        run: mvn clean package -DskipTests -B
+      
+      - name: Run tests
+        working-directory: ./FHIR-main
+        run: mvn test -B
+      
+      - name: Publish Test Report
+        uses: dorny/test-reporter@v1
+        if: success() || failure()
+        with:
+          name: FHIR Server Test Results
+          path: FHIR-main/target/surefire-reports/*.xml
+          reporter: java-junit
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.ECR_REGISTRY }}/clinivault/hapi-fhir-server
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix={{branch}}-
+            type=raw,value=${{ github.event.inputs.version || 'latest' }}
+      
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./FHIR-main
+          file: ./FHIR-main/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.ECR_REGISTRY }}/clinivault/hapi-fhir-server:${{ github.event.inputs.version || github.sha }}
+          format: 'sarif'
+          output: 'trivy-fhir-results.sarif'
+          severity: 'CRITICAL,HIGH'
+      
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: 'trivy-fhir-results.sarif'
+          category: 'fhir-server'
+
+  # ==========================================================================
+  # Build Keycloak
+  # ==========================================================================
+  build-keycloak:
+    name: Build Keycloak Custom
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+      security-events: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.ECR_REGISTRY }}/clinivault/keycloak
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=sha,prefix={{branch}}-
+            type=raw,value=${{ github.event.inputs.version || 'latest' }}
+      
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./keycloak-main
+          file: ./keycloak-main/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.ECR_REGISTRY }}/clinivault/keycloak:${{ github.event.inputs.version || github.sha }}
+          format: 'sarif'
+          output: 'trivy-keycloak-results.sarif'
+          severity: 'CRITICAL,HIGH'
+      
+      - name: Upload Trivy results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: 'trivy-keycloak-results.sarif'
+          category: 'keycloak'
+
+  # ==========================================================================
+  # Build FHIR-MCP
+  # ==========================================================================
+  build-fhir-mcp:
+    name: Build FHIR-MCP
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+      security-events: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      
+      - name: Install dependencies
+        working-directory: ./FHIR-MCP
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-cov flake8
+      
+      - name: Lint with flake8
+        working-directory: ./FHIR-MCP
+        run: |
+          # Stop on syntax errors or undefined names
+          flake8 src --count --select=E9,F63,F7,F82 --show-source --statistics
+          # Check for complexity issues
+          flake8 src --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+      
+      - name: Run tests with coverage
+        working-directory: ./FHIR-MCP
+        run: pytest tests/ --cov=src --cov-report=xml --cov-report=html
+      
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v3
+        with:
+          files: ./FHIR-MCP/coverage.xml
+          flags: fhir-mcp
+          name: fhir-mcp-coverage
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.ECR_REGISTRY }}/clinivault/fhir-mcp
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=sha,prefix={{branch}}-
+            type=raw,value=${{ github.event.inputs.version || 'latest' }}
+      
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./FHIR-MCP
+          file: ./FHIR-MCP/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.ECR_REGISTRY }}/clinivault/fhir-mcp:${{ github.event.inputs.version || github.sha }}
+          format: 'sarif'
+          output: 'trivy-mcp-results.sarif'
+          severity: 'CRITICAL,HIGH'
+      
+      - name: Upload Trivy results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: 'trivy-mcp-results.sarif'
+          category: 'fhir-mcp'
+
+  # ==========================================================================
+  # Deploy to EKS (Production)
+  # ==========================================================================
+  deploy-production:
+    name: Deploy to Production EKS
+    needs: [build-fhir-server, build-keycloak, build-fhir-mcp]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && (github.event.inputs.deploy == 'true' || github.event_name == 'push')
+    environment:
+      name: production
+      url: https://fhir.clinivault.com
+    permissions:
+      id-token: write
+      contents: read
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      
+      - name: Update kubeconfig
+        run: |
+          aws eks update-kubeconfig --name clinivault-prod --region ${{ env.AWS_REGION }}
+      
+      - name: Install Helm
+        uses: azure/setup-helm@v3
+        with:
+          version: 'v3.13.0'
+      
+      - name: Deploy with Helm
+        env:
+          IMAGE_TAG: ${{ github.event.inputs.version || github.sha }}
+        run: |
+          helm upgrade --install clinivault ./devops/helm/clinivault \
+            --namespace clinivault \
+            --create-namespace \
+            --set fhirServer.image.tag=$IMAGE_TAG \
+            --set keycloak.image.tag=$IMAGE_TAG \
+            --set fhirMcp.image.tag=$IMAGE_TAG \
+            --set global.environment=production \
+            --values ./devops/helm/values-production.yaml \
+            --wait --timeout 10m
+      
+      - name: Run smoke tests
+        run: |
+          echo "Waiting for services to stabilize..."
+          sleep 30
+          
+          # Test FHIR Server
+          kubectl run smoke-test-fhir --image=curlimages/curl:latest --rm -i --restart=Never -- \
+            curl -f http://fhir-server.clinivault.svc.cluster.local:8080/fhir/metadata
+          
+          # Test Keycloak
+          kubectl run smoke-test-keycloak --image=curlimages/curl:latest --rm -i --restart=Never -- \
+            curl -f http://keycloak.clinivault.svc.cluster.local:8080/health/ready
+      
+      - name: Get deployment status
+        if: always()
+        run: |
+          echo "=== Deployment Status ==="
+          kubectl get pods -n clinivault
+          kubectl get services -n clinivault
+          kubectl get ingress -n clinivault
+      
+      - name: Notify Slack
+        if: always()
+        uses: slackapi/slack-github-action@v1
+        with:
+          webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
+          payload: |
+            {
+              "text": "🚀 CliniVault Deployment",
+              "blocks": [
+                {
+                  "type": "header",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "CliniVault Deployment ${{ job.status }}"
+                  }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Environment:*\nProduction"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Status:*\n${{ job.status }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Version:*\n${{ github.event.inputs.version || github.sha }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Triggered by:*\n${{ github.actor }}"
+                    }
+                  ]
+                },
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "<${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Action Run>"
+                  }
+                }
+              ]
+            }
