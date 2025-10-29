@@ -1,0 +1,296 @@
+# ============================================================================
+# HAPI FHIR Server Configuration - CliniVault Platform
+# Multi-Tenant Architecture with Keycloak OAuth2/SMART-on-FHIR
+# Database: PostgreSQL on Supabase
+# ============================================================================
+
+server:
+  port: 8080
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: hapi-fhir-jpaserver
+  
+  # ============================================================================
+  # PostgreSQL Database Configuration (Supabase)
+  # ============================================================================
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://supabase-db:5432/fhir}
+    username: ${SPRING_DATASOURCE_USERNAME:postgres}
+    password: ${SPRING_DATASOURCE_PASSWORD:devpassword123}
+    driverClassName: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      leak-detection-threshold: 60000
+
+  # ============================================================================
+  # JPA/Hibernate Configuration
+  # ============================================================================
+  jpa:
+    database-platform: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgres94Dialect
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        format_sql: false
+        show_sql: false
+        jdbc:
+          batch_size: 20
+          fetch_size: 50
+        cache:
+          use_query_cache: false
+          use_second_level_cache: false
+          use_structured_entries: false
+          use_minimal_puts: false
+        search:
+          enabled: false
+        id:
+          new_generator_mappings: true
+        # Multi-tenancy support
+        multiTenancy: SCHEMA
+        multi_tenant_connection_provider: true
+        tenant_identifier_resolver: true
+
+  # ============================================================================
+  # Spring Security OAuth2 Resource Server (Keycloak JWT)
+  # ============================================================================
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OAUTH2_ISSUER_URI:http://keycloak:8080/realms/clini}
+          jwk-set-uri: ${OAUTH2_JWK_SET_URI:http://keycloak:8080/realms/clini/protocol/openid-connect/certs}
+          # Public key for JWT validation (optional, fetched from jwk-set-uri)
+          # public-key-location: classpath:keycloak-public.pem
+
+  # ============================================================================
+  # Flyway Database Migration (Optional)
+  # ============================================================================
+  flyway:
+    enabled: false
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+
+# ============================================================================
+# HAPI FHIR Configuration
+# ============================================================================
+hapi:
+  fhir:
+    # FHIR Version
+    fhir_version: R4
+    
+    # ========================================================================
+    # Server Settings
+    # ========================================================================
+    server_address: ${HAPI_FHIR_SERVER_ADDRESS:http://localhost:8090/fhir}
+    server_name: ${HAPI_FHIR_SERVER_NAME:CliniVault FHIR Server}
+    implementation_description: ${HAPI_FHIR_IMPLEMENTATION_DESCRIPTION:CliniVault Multi-Tenant FHIR Server with Keycloak OAuth2}
+    
+    # ========================================================================
+    # CORS Configuration
+    # ========================================================================
+    cors:
+      allowed_origin_patterns: ${HAPI_FHIR_CORS_ORIGINS:*}
+      allow_credentials: true
+      allowed_methods: GET,POST,PUT,DELETE,OPTIONS,PATCH
+      allowed_headers: "*"
+      exposed_headers: Location,Content-Location
+      max_age: 600
+
+    # ========================================================================
+    # Database Settings
+    # ========================================================================
+    datasource:
+      driver: org.postgresql.Driver
+    
+    # ========================================================================
+    # Multi-Tenancy Configuration
+    # ========================================================================
+    partitioning:
+      enabled: true
+      # Tenant identification strategy: URL_BASED or HEADER_BASED
+      tenant_identification_strategy: ${HAPI_FHIR_TENANT_STRATEGY:URL_BASED}
+      # For HEADER_BASED strategy
+      tenant_id_header_name: ${HAPI_FHIR_TENANT_HEADER:X-Tenant-ID}
+      # Partition names are tenant IDs (e.g., tenant-a, tenant-b, default)
+      default_partition_name: DEFAULT
+      allow_references_across_partitions: false
+      include_partition_in_search_hashes: false
+      # Cross-partition reference mode: NOT_ALLOWED, ALLOWED_UNQUALIFIED
+      cross_partition_reference_mode: NOT_ALLOWED
+
+    # ========================================================================
+    # Security & Authorization
+    # ========================================================================
+    security:
+      # OAuth2/SMART-on-FHIR enabled
+      oauth_enabled: true
+      
+      # Keycloak integration
+      oauth_issuer_uri: ${OAUTH2_ISSUER_URI:http://keycloak:8080/realms/clini}
+      oauth_jwk_set_uri: ${OAUTH2_JWK_SET_URI:http://keycloak:8080/realms/clini/protocol/openid-connect/certs}
+      
+      # SMART-on-FHIR capabilities
+      smart_capabilities:
+        - launch-ehr
+        - launch-standalone
+        - client-public
+        - client-confidential-symmetric
+        - sso-openid-connect
+        - context-ehr-patient
+        - context-ehr-encounter
+        - context-standalone-patient
+        - context-standalone-encounter
+        - permission-offline
+        - permission-patient
+        - permission-user
+        - permission-v2
+      
+      # Authorization rules
+      authorization:
+        enabled: true
+        # Allow compartment-based access
+        compartment_based_access: true
+
+    # ========================================================================
+    # Validation
+    # ========================================================================
+    validation:
+      requests_enabled: true
+      responses_enabled: false
+      
+    # ========================================================================
+    # Search Parameters
+    # ========================================================================
+    search:
+      default_search_params: all
+      reuse_cached_search_results_millis: 60000
+      
+    # ========================================================================
+    # Resource Settings
+    # ========================================================================
+    allow_external_references: true
+    allow_multiple_delete: ${HAPI_FHIR_ALLOW_MULTIPLE_DELETE:false}
+    allow_placeholder_references: true
+    auto_create_placeholder_reference_targets: true
+    default_page_size: 20
+    max_page_size: 200
+    
+    # ========================================================================
+    # Binary Storage
+    # ========================================================================
+    binary_storage:
+      enabled: true
+      # Use database for binary storage
+      storage_type: DATABASE
+      
+    # ========================================================================
+    # Subscriptions (WebSocket & REST Hook)
+    # ========================================================================
+    subscription:
+      resthook_enabled: true
+      websocket_enabled: true
+      email_enabled: false
+      # Subscription channel types
+      supported_subscription_types:
+        - rest-hook
+        - websocket
+    
+    # ========================================================================
+    # Narrative Generation
+    # ========================================================================
+    narrative_enabled: true
+    
+    # ========================================================================
+    # GraphQL
+    # ========================================================================
+    graphql_enabled: true
+    
+    # ========================================================================
+    # Bulk Export
+    # ========================================================================
+    bulk_export_enabled: true
+    
+    # ========================================================================
+    # OpenAPI / Swagger
+    # ========================================================================
+    openapi_enabled: true
+    
+    # ========================================================================
+    # FHIR Tester UI
+    # ========================================================================
+    tester:
+      home:
+        name: ${HAPI_FHIR_TESTER_NAME:CliniVault FHIR Server}
+        server_address: ${HAPI_FHIR_SERVER_ADDRESS:http://localhost:8090/fhir}
+        refuse_to_fetch_third_party_urls: false
+        fhir_version: R4
+    
+    # ========================================================================
+    # Logging
+    # ========================================================================
+    logger:
+      error_format: "ERROR - ${requestVerb} ${requestUrl}"
+      format: "Path[${servletPath}] Source[${requestHeader.x-forwarded-for}] Operation[${operationType} ${operationName} ${idOrResourceName}] UA[${requestHeader.user-agent}] Params[${requestParameters}] ResponseEncoding[${responseEncodingNoDefault}]"
+      log_exceptions: true
+      name: fhirtest.access
+      
+    # ========================================================================
+    # Advanced Features
+    # ========================================================================
+    # Allow cascading deletes
+    allow_cascading_deletes: false
+    # Allow client-assigned IDs
+    client_id_strategy: ALPHANUMERIC
+    # Enforce referential integrity
+    enforce_referential_integrity_on_write: true
+    enforce_referential_integrity_on_delete: true
+    # Default return preference
+    default_return_preference: REPRESENTATION
+    # Enable MDM (Master Data Management)
+    mdm_enabled: false
+    # Enable CQL (Clinical Quality Language)
+    cql_enabled: false
+    # Enable $measure operations
+    measure_report_enabled: false
+
+# ============================================================================
+# Logging Configuration
+# ============================================================================
+logging:
+  level:
+    root: INFO
+    ca.uhn.fhir: INFO
+    ca.uhn.fhir.jpa: INFO
+    ca.uhn.fhir.rest.server: INFO
+    org.springframework.security: INFO
+    org.springframework.security.oauth2: DEBUG
+    org.springframework.web: INFO
+    org.hibernate: WARN
+    org.hibernate.SQL: WARN
+    org.hibernate.type.descriptor.sql: WARN
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+
+# ============================================================================
+# Management & Actuator Endpoints
+# ============================================================================
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    export:
+      prometheus:
+        enabled: true

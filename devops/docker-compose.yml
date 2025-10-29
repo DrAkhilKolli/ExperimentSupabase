@@ -297,38 +297,32 @@ services:
     image: hapiproject/hapi:latest
     restart: unless-stopped
     environment:
-      # Database Configuration
-      spring.datasource.url: jdbc:postgresql://supabase-db:5432/fhir
-      spring.datasource.username: postgres
-      spring.datasource.password: devpassword123
-      spring.datasource.driverClassName: org.postgresql.Driver
-      spring.jpa.properties.hibernate.dialect: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgres94Dialect
-      spring.jpa.properties.hibernate.search.enabled: "false"
-      # FHIR Configuration
-      hapi.fhir.fhir_version: R4
-      hapi.fhir.subscription.resthook_enabled: "true"
-      hapi.fhir.subscription.websocket_enabled: "true"
-      hapi.fhir.allow_external_references: "true"
-      hapi.fhir.allow_multiple_delete: "true"
-      hapi.fhir.allow_placeholder_references: "true"
-      hapi.fhir.auto_create_placeholder_reference_targets: "true"
-      hapi.fhir.cors.allowed_origin: "*"
-      hapi.fhir.cors.allow_Credentials: "true"
-      hapi.fhir.tester.home.name: CliniVault FHIR Server
-      hapi.fhir.tester.home.server_address: http://localhost:8090/fhir
-      hapi.fhir.openapi_enabled: "true"
-      # SMART-on-FHIR / OAuth2 Security with Keycloak (HIPAA-Compliant)
-      hapi.fhir.security.oauth_enabled: "true"
-      spring.security.oauth2.resourceserver.jwt.issuer-uri: http://keycloak:8080/realms/clini
-      spring.security.oauth2.resourceserver.jwt.jwk-set-uri: http://keycloak:8080/realms/clini/protocol/openid-connect/certs
-      # SMART-on-FHIR Capabilities
-      hapi.fhir.smart.capabilities: launch-ehr,launch-standalone,client-public,client-confidential-symmetric,sso-openid-connect,context-ehr-patient,context-ehr-encounter,context-standalone-patient,context-standalone-encounter,permission-offline,permission-patient,permission-user
-      # Authorization (HIPAA Access Control)
-      hapi.fhir.security.authorization_interceptor_enabled: "true"
+      # Spring Profile (production or development)
+      SPRING_PROFILES_ACTIVE: default
+      # Database Configuration (overrides from application.yml)
+      SPRING_DATASOURCE_URL: jdbc:postgresql://supabase-db:5432/fhir
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: devpassword123
+      # OAuth2 Configuration (overrides from application.yml)
+      OAUTH2_ISSUER_URI: http://keycloak:8080/realms/clini
+      OAUTH2_JWK_SET_URI: http://keycloak:8080/realms/clini/protocol/openid-connect/certs
+      # HAPI FHIR Configuration
+      HAPI_FHIR_SERVER_ADDRESS: http://localhost:8090/fhir
+      HAPI_FHIR_SERVER_NAME: CliniVault FHIR Server
+      HAPI_FHIR_CORS_ORIGINS: "*"
+      HAPI_FHIR_TENANT_STRATEGY: URL_BASED
+      HAPI_FHIR_ALLOW_MULTIPLE_DELETE: "false"
+      # JVM Options for production
+      JAVA_OPTS: >-
+        -Xms512m -Xmx2048m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Dspring.config.location=file:/app/config/application.yml
     ports:
       - "8090:8080"
     volumes:
-      - ./fhir-config/application.properties:/app/config/application.properties:ro
+      # Mount comprehensive configuration and interceptors
+      - ./fhir-config/application.yml:/app/config/application.yml:ro
+      - ./fhir-config/KeycloakAuthorizationInterceptor.java:/app/src/main/java/ca/uhn/fhir/jpa/starter/KeycloakAuthorizationInterceptor.java:ro
+      - ./fhir-config/MultiTenantPartitionInterceptor.java:/app/src/main/java/ca/uhn/fhir/jpa/starter/MultiTenantPartitionInterceptor.java:ro
+      - ./fhir-config/FhirServerConfig.java:/app/src/main/java/ca/uhn/fhir/jpa/starter/FhirServerConfig.java:ro
     networks:
       - clinivault
     healthcheck:
@@ -336,7 +330,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 90s
+      start_period: 120s
     depends_on:
       supabase-db:
         condition: service_healthy

@@ -1,0 +1,334 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fhir-server-config
+  namespace: clinivault
+data:
+  application.yml: |
+    # HAPI FHIR Server Configuration - Production
+    # This file is mounted into the container at /app/config/application.yml
+    # See devops/fhir-config/application.yml for full configuration details
+    server:
+      port: 8080
+    
+    spring:
+      datasource:
+        url: jdbc:postgresql://postgres:5432/fhir
+        username: fhir
+        # Password from secret
+        driverClassName: org.postgresql.Driver
+        hikari:
+          maximum-pool-size: 20
+          minimum-idle: 10
+      
+      jpa:
+        database-platform: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgres94Dialect
+        hibernate:
+          ddl-auto: update
+      
+      security:
+        oauth2:
+          resourceserver:
+            jwt:
+              issuer-uri: https://keycloak.yourdomain.com/realms/clini
+              jwk-set-uri: https://keycloak.yourdomain.com/realms/clini/protocol/openid-connect/certs
+    
+    hapi:
+      fhir:
+        fhir_version: R4
+        server_address: https://fhir.yourdomain.com/fhir
+        server_name: CliniVault FHIR Server
+        
+        cors:
+          allowed_origin_patterns: "*"
+          allow_credentials: true
+        
+        partitioning:
+          enabled: true
+          tenant_identification_strategy: URL_BASED
+        
+        security:
+          oauth_enabled: true
+          authorization:
+            enabled: true
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fhir-secret
+  namespace: clinivault
+type: Opaque
+stringData:
+  fhir-db-password: "REPLACE_WITH_SECURE_PASSWORD"
+  keycloak-client-secret: "REPLACE_WITH_KEYCLOAK_SECRET"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fhir-server-interceptors
+  namespace: clinivault
+data:
+  KeycloakAuthorizationInterceptor.java: |
+    # Content from devops/fhir-config/KeycloakAuthorizationInterceptor.java
+    # Mount this file to /app/src/main/java/ca/uhn/fhir/jpa/starter/KeycloakAuthorizationInterceptor.java
+  
+  MultiTenantPartitionInterceptor.java: |
+    # Content from devops/fhir-config/MultiTenantPartitionInterceptor.java
+    # Mount this file to /app/src/main/java/ca/uhn/fhir/jpa/starter/MultiTenantPartitionInterceptor.java
+  
+  FhirServerConfig.java: |
+    # Content from devops/fhir-config/FhirServerConfig.java
+    # Mount this file to /app/src/main/java/ca/uhn/fhir/jpa/starter/FhirServerConfig.java
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fhir-server
+  namespace: clinivault
+  labels:
+    app: fhir-server
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      targetPort: 8080
+      protocol: TCP
+      name: http
+  selector:
+    app: fhir-server
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fhir-server
+  namespace: clinivault
+  labels:
+    app: fhir-server
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: fhir-server
+  template:
+    metadata:
+      labels:
+        app: fhir-server
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/actuator/prometheus"
+    spec:
+      containers:
+        - name: fhir-server
+          image: hapiproject/hapi:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              name: http
+              protocol: TCP
+          env:
+            # Spring Profile
+            - name: SPRING_PROFILES_ACTIVE
+              value: "production"
+            
+            # Database Configuration
+            - name: SPRING_DATASOURCE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: fhir-server-config
+                  key: spring.datasource.url
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: fhir-server-config
+                  key: spring.datasource.username
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fhir-secret
+                  key: fhir-db-password
+            
+            # OAuth2/Keycloak Configuration
+            - name: OAUTH2_ISSUER_URI
+              value: "https://keycloak.yourdomain.com/realms/clini"
+            - name: OAUTH2_JWK_SET_URI
+              value: "https://keycloak.yourdomain.com/realms/clini/protocol/openid-connect/certs"
+            
+            # HAPI FHIR Configuration
+            - name: HAPI_FHIR_SERVER_ADDRESS
+              value: "https://fhir.yourdomain.com/fhir"
+            - name: HAPI_FHIR_SERVER_NAME
+              value: "CliniVault FHIR Server"
+            - name: HAPI_FHIR_CORS_ORIGINS
+              value: "*"
+            - name: HAPI_FHIR_TENANT_STRATEGY
+              value: "URL_BASED"
+            - name: HAPI_FHIR_ALLOW_MULTIPLE_DELETE
+              value: "false"
+            
+            # JVM Options
+            - name: JAVA_OPTS
+              value: >-
+                -Xms2g
+                -Xmx4g
+                -XX:+UseG1GC
+                -XX:MaxGCPauseMillis=200
+                -XX:+HeapDumpOnOutOfMemoryError
+                -XX:HeapDumpPath=/tmp/heapdump.hprof
+                -Dspring.config.location=file:/app/config/application.yml
+          
+          volumeMounts:
+            - name: config
+              mountPath: /app/config
+              readOnly: true
+            # Note: In production, interceptor classes should be baked into a custom image
+            # For development, you can mount them as volumes
+          
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "1000m"
+            limits:
+              memory: "4Gi"
+              cpu: "2000m"
+          
+          livenessProbe:
+            httpGet:
+              path: /fhir/metadata
+              port: 8080
+              scheme: HTTP
+            initialDelaySeconds: 180
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          
+          readinessProbe:
+            httpGet:
+              path: /fhir/metadata
+              port: 8080
+              scheme: HTTP
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          
+          startupProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+              scheme: HTTP
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+      
+      volumes:
+        - name: config
+          configMap:
+            name: fhir-server-config
+            items:
+              - key: application.yml
+                path: application.yml
+      
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - fhir-server
+                topologyKey: kubernetes.io/hostname
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fhir-server-hpa
+  namespace: clinivault
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fhir-server
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Percent
+          value: 50
+          periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 30
+        - type: Pods
+          value: 2
+          periodSeconds: 30
+      selectPolicy: Max
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fhir-server-pdb
+  namespace: clinivault
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: fhir-server
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fhir-server-ingress
+  namespace: clinivault
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - fhir.yourdomain.com
+      secretName: fhir-server-tls
+  rules:
+    - host: fhir.yourdomain.com
+      http:
+        paths:
+          - path: /fhir
+            pathType: Prefix
+            backend:
+              service:
+                name: fhir-server
+                port:
+                  number: 8080
