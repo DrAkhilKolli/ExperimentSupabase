@@ -366,7 +366,7 @@ PUBLIC_PATHS = {
 }
 
 
-@app.get("/metadata")
+@app.get(f"{config.settings.API_PREFIX}/metadata")
 @limiter.limit("100/minute")  # Rate limit: 100 requests per minute
 async def metadata(request: Request):
     """FHIR metadata endpoint returning capability statement"""
