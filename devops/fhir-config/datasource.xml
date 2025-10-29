@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<server>
+    <featureManager>
+        <feature>jdbc-4.2</feature>
+        <feature>jndi-1.0</feature>
+    </featureManager>
+
+    <!-- PostgreSQL JDBC Driver -->
+    <library id="fhirDriverLib">
+        <fileset dir="/opt/ibm/fhir-server/liberty/usr/shared/resources" includes="postgresql-*.jar"/>
+    </library>
+
+    <!-- Default FHIR Datasource -->
+    <dataSource id="fhirDefaultDefault" jndiName="jdbc/fhir_default_default" type="javax.sql.XADataSource">
+        <jdbcDriver libraryRef="fhirDriverLib" javax.sql.XADataSource="org.postgresql.xa.PGXADataSource"/>
+        <properties.postgresql
+            serverName="supabase-db"
+            portNumber="5432"
+            databaseName="fhir"
+            user="postgres"
+            password="devpassword123"
+            currentSchema="fhir_schema"
+        />
+        <connectionManager maxPoolSize="200" minPoolSize="40"/>
+    </dataSource>
+
+    <!-- Proxy Datasource Configuration -->
+    <dataSource id="fhirProxyDataSource" jndiName="jdbc/fhir_proxy_default" type="javax.sql.XADataSource">
+        <jdbcDriver libraryRef="fhirDriverLib" javax.sql.XADataSource="org.postgresql.xa.PGXADataSource"/>
+        <properties.postgresql
+            serverName="supabase-db"
+            portNumber="5432"
+            databaseName="fhir"
+            user="postgres"
+            password="devpassword123"
+            currentSchema="fhir_schema"
+        />
+        <connectionManager maxPoolSize="200" minPoolSize="40"/>
+    </dataSource>
+</server>

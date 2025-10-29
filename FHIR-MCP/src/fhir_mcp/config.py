@@ -1,6 +1,6 @@
 """Configuration management for the FHIR-MCP server."""
-from typing import Optional, List
-from pydantic import AnyHttpUrl
+from typing import Optional, List, Union
+from pydantic import AnyHttpUrl, field_validator
 from pydantic_settings import BaseSettings
 from dotenv import load_dotenv
 
@@ -43,10 +43,19 @@ class Settings(BaseSettings):
     RATE_LIMIT_WINDOW: int = 60
     
     # CORS Settings
-    CORS_ORIGINS: List[str] = ["*"]
+    CORS_ORIGINS: Union[str, List[str]] = ["*"]
     CORS_ALLOW_CREDENTIALS: bool = True
     CORS_ALLOW_METHODS: List[str] = ["*"]
     CORS_ALLOW_HEADERS: List[str] = ["*"]
+    
+    @field_validator('CORS_ORIGINS', mode='before')
+    @classmethod
+    def parse_cors_origins(cls, v):
+        """Parse CORS_ORIGINS from string or list"""
+        if isinstance(v, str):
+            # Handle comma-separated string
+            return [origin.strip() for origin in v.split(",")]
+        return v
     
     # Cache Settings
     SCHEMA_CACHE_SIZE: int = 100

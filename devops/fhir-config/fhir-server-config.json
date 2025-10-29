@@ -1,0 +1,150 @@
+{
+    "fhirServer": {
+        "core": {
+            "tenantIdHeaderName": "X-FHIR-TENANT-ID",
+            "datastoreIdHeaderName": "X-FHIR-DSID",
+            "originalRequestUriHeaderName": "X-FHIR-FORWARDED-URL",
+            "defaultPrettyPrint": true,
+            "checkReferenceTypes": true,
+            "serverRegistryResourceProviderEnabled": true,
+            "ifNoneMatchReturnsNotModified": true
+        },
+        "resources": {
+            "open": true,
+            "Resource": {
+                "interactions": [
+                    "create",
+                    "read",
+                    "vread",
+                    "history",
+                    "search",
+                    "update",
+                    "patch",
+                    "delete"
+                ],
+                "searchParameters": {
+                    "_id": "http://hl7.org/fhir/SearchParameter/Resource-id",
+                    "_lastUpdated": "http://hl7.org/fhir/SearchParameter/Resource-lastUpdated"
+                }
+            }
+        },
+        "notifications": {
+            "common": {
+                "includeResourceTypes": [
+                    "*"
+                ]
+            },
+            "websocket": {
+                "enabled": false
+            },
+            "kafka": {
+                "enabled": false
+            },
+            "nats": {
+                "enabled": false
+            }
+        },
+        "audit": {
+            "serviceClassName": "org.linuxforhealth.fhir.audit.impl.NopService",
+            "serviceProperties": {}
+        },
+        "persistence": {
+            "factoryClassname": "org.linuxforhealth.fhir.persistence.jdbc.FHIRPersistenceJDBCFactory",
+            "common": {
+                "__comment": "Configuration properties common to all persistence layer implementations",
+                "updateCreateEnabled": true
+            },
+            "jdbc": {
+                "enableCodeSystemsCache": true,
+                "enableParameterNamesCache": true,
+                "enableResourceTypesCache": true
+            },
+            "datasources": {
+                "default": {
+                    "type": "postgresql",
+                    "connectionProperties": {
+                        "serverName": "supabase-db",
+                        "portNumber": 5432,
+                        "databaseName": "fhir",
+                        "user": "postgres",
+                        "password": "devpassword123",
+                        "currentSchema": "fhir_schema",
+                        "ssl": false
+                    }
+                }
+            }
+        },
+        "security": {
+            "cors": true,
+            "basic": {
+                "enabled": false
+            },
+            "certificates": {
+                "enabled": false
+            },
+            "oauth": {
+                "enabled": true,
+                "regUrl": "http://keycloak:8080/realms/clini/clients-registrations/openid-connect",
+                "authUrl": "http://keycloak:8080/realms/clini/protocol/openid-connect/auth",
+                "tokenUrl": "http://keycloak:8080/realms/clini/protocol/openid-connect/token",
+                "smart": {
+                    "enabled": true,
+                    "scopes": [
+                        "openid",
+                        "profile",
+                        "fhirUser",
+                        "launch",
+                        "launch/patient",
+                        "patient/*.read",
+                        "user/*.read",
+                        "offline_access"
+                    ],
+                    "capabilities": [
+                        "sso-openid-connect",
+                        "launch-ehr",
+                        "launch-standalone",
+                        "client-public",
+                        "client-confidential-symmetric",
+                        "context-ehr-patient",
+                        "permission-offline",
+                        "permission-patient",
+                        "permission-user"
+                    ]
+                }
+            }
+        },
+        "bulkdata": {
+            "enabled": true,
+            "core": {
+                "api": {
+                    "url": "http://localhost:9443/fhir-server/api/v4",
+                    "user": "fhiruser",
+                    "password": "change-password",
+                    "trustStore": "resources/security/fhirTrustStore.p12",
+                    "trustStorePassword": "change-password",
+                    "trustAll": true
+                },
+                "cos": {
+                    "useServerTruststore": true
+                },
+                "pageSize": 1000,
+                "maxPartitions": 3,
+                "maxInputs": 5,
+                "iamEndpoint": "https://iam.cloud.ibm.com/identity/token",
+                "maxChunkReadTime": 90000,
+                "defaultExportProvider": "default",
+                "defaultImportProvider": "default",
+                "defaultOutcomeProvider": "default"
+            },
+            "storageProviders": {
+                "default": {
+                    "type": "file",
+                    "fileBase": "/output",
+                    "validBaseUrls": [
+                        "http://localhost:9443/output"
+                    ]
+                }
+            }
+        }
+    }
+}

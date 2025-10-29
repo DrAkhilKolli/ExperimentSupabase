@@ -1,192 +1,495 @@
-version: "3.9"
-name: clinivault-stack
-
 networks:
-  internal:
+  clinivault:
     driver: bridge
 
+volumes:
+  supabase-db-data:
+  supabase-storage-data:
+  fhir-mcp-bulk:
+  fhir-mcp-logs:
+
+
 services:
+  # ============================================================================
+  # STEP 1: Supabase Core - Complete Stack (Foundation)
+  # ============================================================================
+
+  # Supabase PostgreSQL Database
   supabase-db:
-    image: supabase/postgres:15
     container_name: supabase-db
+    image: supabase/postgres:15.1.0.147
     restart: unless-stopped
     environment:
+      POSTGRES_PASSWORD: devpassword123
       POSTGRES_DB: postgres
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_HOST_AUTH_METHOD: trust
     ports:
       - "5432:5432"
     volumes:
-      - supabase_data:/var/lib/postgresql/data
-      - ./init-db.sql:/docker-entrypoint-initdb.d/01-init-db.sql
-      - ./migrations/000_postgrest_setup.sql:/docker-entrypoint-initdb.d/02-postgrest-setup.sql
-      - ./migrations/001_rls_policies.sql:/docker-entrypoint-initdb.d/03-rls-policies.sql
-      - ./migrations/002_keycloak_user_sync.sql:/docker-entrypoint-initdb.d/04-keycloak-user-sync.sql
+      - supabase-db-data:/var/lib/postgresql/data
+      - ./init-supabase.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     networks:
-      - internal
+      - clinivault
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d postgres" ]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
 
-  keycloak:
-    image: quay.io/keycloak/keycloak:25.0
-    container_name: keycloak
-    restart: unless-stopped
-    command:
-      - start-dev
-      - --import-realm
-    env_file:
-      - .env.keycloak
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./keycloak-realms:/opt/keycloak/data/import
-    depends_on:
-      supabase-db:
-        condition: service_healthy
-    networks:
-      - internal
-    healthcheck:
-      test: [ "CMD-SHELL", "curl -f http://localhost:8080/health/ready || exit 1" ]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-
-  # Keycloak-Supabase Sync Service
-  keycloak-sync:
-    build: ./keycloak-sync-service
-    container_name: keycloak-sync
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgresql://postgres:postgres@supabase-db:5432/postgres
-      KEYCLOAK_WEBHOOK_SECRET: your-webhook-secret-change-in-production
-      PORT: 8001
-    ports:
-      - "8001:8001"
-    depends_on:
-      supabase-db:
-        condition: service_healthy
-      keycloak:
-        condition: service_healthy
-    networks:
-      - internal
-    healthcheck:
-      test: [ "CMD-SHELL", "curl -f http://localhost:8001/health || exit 1" ]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # PostgREST: REST API for PostgreSQL with RLS
-  postgrest:
-    image: postgrest/postgrest:v11.2.0
-    container_name: postgrest
-    restart: unless-stopped
-    environment:
-      PGRST_DB_URI: postgresql://authenticator:authenticator_password@supabase-db:5432/postgres
-      PGRST_DB_SCHEMAS: public
-      PGRST_DB_ANON_ROLE: anon
-      PGRST_JWT_SECRET: your-keycloak-realm-public-key-here
-      PGRST_DB_USE_LEGACY_GUCS: "false"
-      PGRST_APP_SETTINGS_JWT_SECRET: your-keycloak-realm-public-key-here
-      PGRST_APP_SETTINGS_JWT_EXP: "3600"
-    ports:
-      - "3001:3000"
-    depends_on:
-      supabase-db:
-        condition: service_healthy
-      keycloak:
-        condition: service_healthy
-    networks:
-      - internal
-
-  # Kong: API Gateway (optional but recommended for production)
-  kong:
-    image: kong:3.4
-    container_name: kong
+  # Kong API Gateway
+  supabase-kong:
+    container_name: supabase-kong
+    image: kong:2.8.1
     restart: unless-stopped
     environment:
       KONG_DATABASE: "off"
-      KONG_DECLARATIVE_CONFIG: /kong/kong.yml
-      KONG_PROXY_ACCESS_LOG: /dev/stdout
-      KONG_ADMIN_ACCESS_LOG: /dev/stdout
-      KONG_PROXY_ERROR_LOG: /dev/stderr
-      KONG_ADMIN_ERROR_LOG: /dev/stderr
-      KONG_ADMIN_LISTEN: "0.0.0.0:8001"
-    ports:
-      - "8001:8001" # Admin API
-      - "8002:8000" # Proxy
-    volumes:
-      - ./kong/kong.yml:/kong/kong.yml:ro
-    depends_on:
-      - postgrest
-    networks:
-      - internal
-
-  ibm-fhir:
-    image: ibmcom/ibm-fhir-server:latest
-    container_name: ibm-fhir
-    restart: unless-stopped
-    env_file:
-      - .env.fhir-main
-    ports:
-      - "9443:9443"
-    depends_on:
-      supabase-db:
-        condition: service_healthy
-      keycloak:
-        condition: service_healthy
-    networks:
-      - internal
-    volumes:
-      - fhir_data:/opt/ol/wlp/usr/servers/fhir-server/resources
-      - ./ibm-fhir-config/fhir-server-config.json:/opt/ol/wlp/usr/servers/fhir-server/config/default/fhir-server-config.json
-      - ./ibm-fhir-config/smart-on-fhir-capability.json:/opt/ol/wlp/usr/servers/fhir-server/resources/smart-capability.json
-    healthcheck:
-      test: [ "CMD-SHELL", "curl -k -f https://localhost:9443/fhir-server/api/v4/metadata || exit 1" ]
-      interval: 30s
-      timeout: 10s
-      retries: 10
-
-  fhir-mcp:
-    build: ../FHIR-MCP
-    container_name: fhir-mcp
-    restart: unless-stopped
-    env_file:
-      - .env.fhir-mcp
+      KONG_DECLARATIVE_CONFIG: /var/lib/kong/kong.yml
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_PLUGINS: request-transformer,cors,key-auth,acl
     ports:
       - "8000:8000"
+    volumes:
+      - ./kong.yml:/var/lib/kong/kong.yml:ro
+    networks:
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+
+  # PostgREST - Auto REST API
+  supabase-rest:
+    container_name: supabase-rest
+    image: postgrest/postgrest:v12.0.1
+    restart: unless-stopped
+    environment:
+      PGRST_DB_URI: postgresql://authenticator:devpassword123@supabase-db:5432/postgres
+      PGRST_DB_SCHEMAS: public,storage,graphql_public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_USE_LEGACY_GUCS: "false"
+      PGRST_APP_SETTINGS_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      PGRST_APP_SETTINGS_JWT_EXP: 3600
+    networks:
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+
+  # Realtime - WebSocket
+  supabase-realtime:
+    container_name: supabase-realtime
+    image: supabase/realtime:v2.25.50
+    restart: unless-stopped
+    environment:
+      APP_NAME: realtime
+      DB_HOST: supabase-db
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: devpassword123
+      DB_NAME: postgres
+      DB_SSL: "false"
+      PORT: 4000
+      JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      SECRET_KEY_BASE: super-secret-key-base-with-at-least-64-characters-long-for-realtime-encryption
+      REPLICATION_MODE: RLS
+      REPLICATION_POLL_INTERVAL: 100
+      SECURE_CHANNELS: "true"
+      SLOT_NAME: supabase_realtime_rls
+      TEMPORARY_SLOT: "true"
+    networks:
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+
+  # Storage API
+  supabase-storage:
+    container_name: supabase-storage
+    image: supabase/storage-api:v0.46.4
+    restart: unless-stopped
+    environment:
+      ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0
+      SERVICE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU
+      POSTGREST_URL: http://supabase-rest:3000
+      PGRST_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      DATABASE_URL: postgresql://supabase_storage_admin:devpassword123@supabase-db:5432/postgres
+      FILE_SIZE_LIMIT: 52428800
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: stub
+      REGION: stub
+      GLOBAL_S3_BUCKET: stub
+    volumes:
+      - supabase-storage-data:/var/lib/storage
+    networks:
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+      supabase-rest:
+        condition: service_started
+
+  # GoTrue Auth
+  supabase-auth:
+    container_name: supabase-auth
+    image: supabase/gotrue:v2.143.0
+    restart: unless-stopped
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://localhost:8000
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgresql://supabase_auth_admin:devpassword123@supabase-db:5432/postgres
+      GOTRUE_SITE_URL: http://localhost:3000
+      GOTRUE_URI_ALLOW_LIST: "*"
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+    networks:
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+
+  # Database Metadata
+  supabase-meta:
+    container_name: supabase-meta
+    image: supabase/postgres-meta:v0.79.0
+    restart: unless-stopped
+    environment:
+      PG_META_PORT: 8080
+      PG_META_DB_HOST: supabase-db
+      PG_META_DB_PORT: 5432
+      PG_META_DB_NAME: postgres
+      PG_META_DB_USER: postgres
+      PG_META_DB_PASSWORD: devpassword123
+    networks:
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+
+  # Studio - Admin UI
+  supabase-studio:
+    container_name: supabase-studio
+    image: supabase/studio:latest
+    restart: unless-stopped
+    environment:
+      STUDIO_PG_META_URL: http://supabase-meta:8080
+      POSTGRES_PASSWORD: devpassword123
+      DEFAULT_ORGANIZATION_NAME: CliniVault
+      DEFAULT_PROJECT_NAME: CliniVault Platform
+      SUPABASE_URL: http://supabase-kong:8000
+      SUPABASE_PUBLIC_URL: http://localhost:8000
+      SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0
+      SUPABASE_SERVICE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU
+    ports:
+      - "54323:3000"
+    networks:
+      - clinivault
+    depends_on:
+      supabase-meta:
+        condition: service_started
+
+  # ============================================================================
+  # STEP 2: Keycloak - Identity & Access Management (Uses Supabase DB)
+  # ============================================================================
+
+  keycloak:
+    container_name: keycloak
+    image: quay.io/keycloak/keycloak:24.0
+    restart: unless-stopped
+    command: start-dev
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://supabase-db:5432/keycloak
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: devpassword123
+      KC_DB_SCHEMA: public
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_STRICT_HTTPS: "false"
+      KC_PROXY: edge
+      KC_HTTP_PORT: 8080
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "8080:8080"
+    networks:
+      - clinivault
+    healthcheck:
+      test: [ "CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3 | grep -q '200 OK'" ]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+      supabase-kong:
+        condition: service_healthy
+      supabase-meta:
+        condition: service_healthy
+
+  # ============================================================================
+  # STEP 3: FHIR Server - HL7 FHIR R4 API (Uses Supabase DB + Keycloak Auth)
+  # ============================================================================
+
+  fhir-server:
+    container_name: fhir-server
+    image: hapiproject/hapi:latest
+    restart: unless-stopped
+    environment:
+      # Database Configuration
+      spring.datasource.url: jdbc:postgresql://supabase-db:5432/fhir
+      spring.datasource.username: postgres
+      spring.datasource.password: devpassword123
+      spring.datasource.driverClassName: org.postgresql.Driver
+      spring.jpa.properties.hibernate.dialect: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgres94Dialect
+      spring.jpa.properties.hibernate.search.enabled: "false"
+      # FHIR Configuration
+      hapi.fhir.fhir_version: R4
+      hapi.fhir.subscription.resthook_enabled: "true"
+      hapi.fhir.subscription.websocket_enabled: "true"
+      hapi.fhir.allow_external_references: "true"
+      hapi.fhir.allow_multiple_delete: "true"
+      hapi.fhir.allow_placeholder_references: "true"
+      hapi.fhir.auto_create_placeholder_reference_targets: "true"
+      hapi.fhir.cors.allowed_origin: "*"
+      hapi.fhir.cors.allow_Credentials: "true"
+      hapi.fhir.tester.home.name: CliniVault FHIR Server
+      hapi.fhir.tester.home.server_address: http://localhost:8090/fhir
+      hapi.fhir.openapi_enabled: "true"
+      # SMART-on-FHIR / OAuth2 Security with Keycloak (HIPAA-Compliant)
+      hapi.fhir.security.oauth_enabled: "true"
+      spring.security.oauth2.resourceserver.jwt.issuer-uri: http://keycloak:8080/realms/clini
+      spring.security.oauth2.resourceserver.jwt.jwk-set-uri: http://keycloak:8080/realms/clini/protocol/openid-connect/certs
+      # SMART-on-FHIR Capabilities
+      hapi.fhir.smart.capabilities: launch-ehr,launch-standalone,client-public,client-confidential-symmetric,sso-openid-connect,context-ehr-patient,context-ehr-encounter,context-standalone-patient,context-standalone-encounter,permission-offline,permission-patient,permission-user
+      # Authorization (HIPAA Access Control)
+      hapi.fhir.security.authorization_interceptor_enabled: "true"
+    ports:
+      - "8090:8080"
+    volumes:
+      - ./fhir-config/application.properties:/app/config/application.properties:ro
+    networks:
+      - clinivault
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:8080/fhir/metadata || exit 1" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
     depends_on:
       supabase-db:
         condition: service_healthy
       keycloak:
         condition: service_healthy
-      ibm-fhir:
-        condition: service_healthy
-    networks:
-      - internal
 
-  frontend:
-    build:
-      context: ../CliniDeskUI-main
-      dockerfile: Dockerfile
-    container_name: frontend
+  # ============================================================================
+  # STEP 4: Supabase Auth with Keycloak SSO Integration
+  # ============================================================================
+
+  supabase-auth-keycloak:
+    container_name: supabase-auth-keycloak
+    image: supabase/gotrue:v2.143.0
     restart: unless-stopped
     environment:
-      REACT_APP_API_URL: http://localhost:8000
-      REACT_APP_KEYCLOAK_URL: http://localhost:8080
-      REACT_APP_FHIR_URL: https://localhost:9443
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9998
+      API_EXTERNAL_URL: http://localhost:8000
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgresql://supabase_auth_admin:devpassword123@supabase-db:5432/postgres
+      GOTRUE_SITE_URL: http://localhost:3000
+      GOTRUE_URI_ALLOW_LIST: "*"
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      # Keycloak OAuth Integration (Step 4)
+      GOTRUE_EXTERNAL_KEYCLOAK_ENABLED: "true"
+      GOTRUE_EXTERNAL_KEYCLOAK_CLIENT_ID: supabase
+      GOTRUE_EXTERNAL_KEYCLOAK_SECRET: 9YKi2oCDkmUceBVLywfikEPDM8IasO5q
+      GOTRUE_EXTERNAL_KEYCLOAK_URL: http://keycloak:8080/realms/clini
+      GOTRUE_EXTERNAL_KEYCLOAK_REDIRECT_URI: http://localhost:8000/auth/v1/callback
     ports:
-      - "3000:3000"
-    depends_on:
-      - fhir-mcp
-      - keycloak
-      - ibm-fhir
+      - "9998:9998"
     networks:
-      - internal
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      fhir-server:
+        condition: service_started
 
-volumes:
-  supabase_data:
-  fhir_data:
+  # ============================================================================
+  # STEP 5: Edge Functions with Keycloak Authorization
+  # ============================================================================
+
+  supabase-functions:
+    container_name: supabase-functions
+    image: supabase/edge-runtime:v1.45.2
+    restart: unless-stopped
+    command:
+      - "start"
+      - "--main-service"
+      - "/home/deno/functions/_main"
+      - "-p"
+      - "9000"
+    volumes:
+      - ./functions:/home/deno/functions:cached
+    environment:
+      # JWT Configuration with Keycloak
+      JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      SUPABASE_URL: http://supabase-kong:8000
+      SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0
+      SUPABASE_SERVICE_ROLE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU
+      VERIFY_JWT: "true"
+      # Keycloak Integration for JWT Validation
+      KEYCLOAK_URL: http://keycloak:8080/realms/clini
+      KEYCLOAK_REALM: clini
+      # FHIR Server Access
+      FHIR_SERVER_URL: http://fhir-server:8080/fhir
+    ports:
+      - "54321:9000"
+    networks:
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      fhir-server:
+        condition: service_started
+
+  # Functions Proxy (Node.js alternative for testing)
+  functions-proxy:
+    container_name: functions-proxy
+    image: node:20-alpine
+    restart: unless-stopped
+    working_dir: /app
+    command: sh -c "npm install && node server.js"
+    volumes:
+      - ./functions-proxy:/app:cached
+    environment:
+      NODE_ENV: production
+      PORT: 9001
+      JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      SUPABASE_URL: http://supabase-kong:8000
+      KEYCLOAK_URL: http://keycloak:8080/realms/clini
+      KEYCLOAK_REALM: clini
+      FHIR_SERVER_URL: http://fhir-server:8080/fhir
+    ports:
+      - "54322:9001"
+    networks:
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      fhir-server:
+        condition: service_started
+
+  # ============================================================================
+  # STEP 6: FHIR-MCP Server - Model Context Protocol with FHIR Integration
+  # ============================================================================
+
+  fhir-mcp:
+    container_name: fhir-mcp
+    build:
+      context: ../FHIR-MCP
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      # FHIR Server Configuration
+      FHIR_BASE_URL: http://fhir-server:8080/fhir
+
+      # Keycloak OAuth2 Configuration
+      KEYCLOAK_SERVER_URL: http://keycloak:8080
+      KEYCLOAK_REALM: clini
+      KEYCLOAK_CLIENT_ID: fhir-server
+      KEYCLOAK_CLIENT_SECRET: yv7xjF0jcJ8qnjdRZqgQ0HkxD3VOVsAN
+      KEYCLOAK_TOKEN_URL: http://keycloak:8080/realms/clini/protocol/openid-connect/token
+      KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/clini/protocol/openid-connect/certs
+      JWT_ALGORITHM: RS256
+
+      # Database Configuration (PostgreSQL in Supabase)
+      CONTEXT_STORE_URL: postgresql+asyncpg://fhir_mcp_user:devpassword123@supabase-db:5432/fhir_mcp
+      CONTEXT_STORE_ECHO: "false"
+      CONTEXT_CACHE_TTL_SECONDS: 300
+
+      # API Configuration
+      API_TITLE: CliniVault FHIR-MCP Server
+      API_DESCRIPTION: FHIR Model Context Protocol Server for CliniVault
+      API_VERSION: 1.0.0
+      API_PREFIX: /api/v1
+      PORT: 8080
+      DEBUG: "false"
+      LOG_LEVEL: INFO
+
+      # MCP Settings
+      MCP_BASE_URL: http://fhir-mcp:8080
+
+      # FHIR Subscription/Webhook Settings
+      FHIR_WEBHOOK_SECRET: clinivault-webhook-secret-2024
+      FHIR_SUBSCRIPTION_ENABLED: "true"
+      FHIR_SUBSCRIPTION_AUTO_SETUP: "true"
+
+      # Rate Limiting
+      RATE_LIMIT_ENABLED: "true"
+      RATE_LIMIT_REQUESTS: 100
+      RATE_LIMIT_WINDOW: 60
+
+      # CORS Settings - Don't set CORS_ORIGINS, use default
+      CORS_ALLOW_CREDENTIALS: "true"
+
+      # Cache Settings
+      TERMINOLOGY_CACHE_ENABLED: "true"
+      TERMINOLOGY_L1_CACHE_SIZE: 500
+      TERMINOLOGY_L1_CACHE_TTL: 300
+      TERMINOLOGY_L2_CACHE_TTL: 3600
+      # Bulk Operations
+      BULK_EXPORT_DIR: /tmp/fhir-bulk/export
+      BULK_IMPORT_DIR: /tmp/fhir-bulk/import
+      BULK_MAX_WORKERS: 4
+      BULK_STORAGE_BACKEND: local
+      BULK_LOCAL_PATH: /tmp/fhir-bulk
+
+      # CDS Hooks
+      CDS_ENABLED: "true"
+      CDS_DEFAULT_RULES_ENABLED: "true"
+
+      # Audit Logging
+      AUDIT_LOG_PATH: /var/log/fhir-mcp/audit.log
+
+    volumes:
+      - fhir-mcp-bulk:/tmp/fhir-bulk
+      - fhir-mcp-logs:/var/log/fhir-mcp
+
+    ports:
+      - "8100:8080"
+
+    networks:
+      - clinivault
+
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:8080/api/v1/health || exit 1" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      fhir-server:
+        condition: service_started
