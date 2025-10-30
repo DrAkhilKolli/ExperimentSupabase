@@ -22,7 +22,7 @@ COPY devops/fhir-config ./src/main/resources
 RUN mvn clean package -DskipTests -B
 
 # Stage 2: Runtime
-FROM eclipse-temurin:17-jre-alpine
+FROM eclipse-temurin:17-jre
 
 LABEL maintainer="CliniVault <devops@clinivault.com>"
 LABEL description="HAPI FHIR R4 Server with Keycloak OAuth2 and Multi-tenancy"
@@ -30,11 +30,11 @@ LABEL description="HAPI FHIR R4 Server with Keycloak OAuth2 and Multi-tenancy"
 WORKDIR /app
 
 # Install runtime dependencies
-RUN apk add --no-cache \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     bash \
     tzdata \
-    && rm -rf /var/cache/apk/*
+    && rm -rf /var/lib/apt/lists/*
 
 # Set timezone
 ENV TZ=UTC
@@ -49,8 +49,8 @@ COPY --from=builder /build/src/main/resources/application.yml /app/config/applic
 RUN mkdir -p /app/data /app/logs /app/config /app/interceptors
 
 # Create non-root user for security
-RUN addgroup -g 1000 fhir && \
-    adduser -D -u 1000 -G fhir fhir && \
+RUN groupadd -g 1000 fhir && \
+    useradd -r -u 1000 -g fhir fhir && \
     chown -R fhir:fhir /app
 
 # Switch to non-root user

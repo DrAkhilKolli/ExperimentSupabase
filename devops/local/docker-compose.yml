@@ -60,6 +60,8 @@ services:
     depends_on:
       supabase-db:
         condition: service_healthy
+      supabase-analytics:
+        condition: service_healthy
 
   # PostgREST - Auto REST API
   supabase-rest:
@@ -77,6 +79,8 @@ services:
       - clinivault
     depends_on:
       supabase-db:
+        condition: service_healthy
+      supabase-analytics:
         condition: service_healthy
 
   # Realtime - WebSocket
@@ -172,6 +176,8 @@ services:
     depends_on:
       supabase-db:
         condition: service_healthy
+      supabase-analytics:
+        condition: service_healthy
 
   # Database Metadata
   supabase-meta:
@@ -185,33 +191,91 @@ services:
       PG_META_DB_NAME: postgres
       PG_META_DB_USER: postgres
       PG_META_DB_PASSWORD: devpassword123
+      # Also provide connection URL format
+      PG_META_DB_URL: postgresql://postgres:devpassword123@supabase-db:5432/postgres
     networks:
       - clinivault
     depends_on:
       supabase-db:
         condition: service_healthy
+      supabase-analytics:
+        condition: service_healthy
+
+  # Analytics - Logflare for Studio logs (Required by Studio)
+  supabase-analytics:
+    container_name: supabase-analytics
+    image: supabase/logflare:1.22.6
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    healthcheck:
+      test: [ "CMD", "curl", "http://localhost:4000/health" ]
+      timeout: 5s
+      interval: 5s
+      retries: 10
+    networks:
+      - clinivault
+    depends_on:
+      supabase-db:
+        condition: service_healthy
+    environment:
+      LOGFLARE_NODE_HOST: 127.0.0.1
+      DB_USERNAME: supabase_admin
+      DB_DATABASE: _supabase
+      DB_HOSTNAME: supabase-db
+      DB_PORT: 5432
+      DB_PASSWORD: devpassword123
+      DB_SCHEMA: _analytics
+      LOGFLARE_PUBLIC_ACCESS_TOKEN: logflare-public-access-token
+      LOGFLARE_PRIVATE_ACCESS_TOKEN: logflare-private-access-token
+      LOGFLARE_SINGLE_TENANT: true
+      LOGFLARE_SUPABASE_MODE: true
+      LOGFLARE_MIN_CLUSTER_SIZE: 1
+      POSTGRES_BACKEND_URL: postgresql://supabase_admin:devpassword123@supabase-db:5432/_supabase
+      POSTGRES_BACKEND_SCHEMA: _analytics
+      LOGFLARE_FEATURE_FLAG_OVERRIDE: multibackend=true
 
   # Studio - Admin UI
   supabase-studio:
     container_name: supabase-studio
     image: supabase/studio:latest
     restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "node", "-e", "fetch('http://localhost:3000/api/platform/profile').then((r) => {if (r.status !== 200) throw new Error(r.status)})" ]
+      timeout: 10s
+      interval: 5s
+      retries: 3
     environment:
+      HOSTNAME: "::"
       STUDIO_PG_META_URL: http://supabase-meta:8080
       POSTGRES_PASSWORD: devpassword123
+      PG_META_CRYPTO_KEY: super-secret-crypto-key-at-least-32-characters
       DEFAULT_ORGANIZATION_NAME: CliniVault
       DEFAULT_PROJECT_NAME: CliniVault Platform
       SUPABASE_URL: http://supabase-kong:8000
       SUPABASE_PUBLIC_URL: http://localhost:8000
       SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0
       SUPABASE_SERVICE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU
+      AUTH_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      LOGFLARE_PRIVATE_ACCESS_TOKEN: logflare-private-access-token
+      LOGFLARE_URL: http://supabase-analytics:4000
+      NEXT_PUBLIC_ENABLE_LOGS: true
+      NEXT_ANALYTICS_BACKEND_PROVIDER: postgres
+      # Disable billing/subscription features (local dev mode)
+      NEXT_PUBLIC_IS_PLATFORM: "false"
+      NEXT_PUBLIC_ENVIRONMENT: development
+      # Disable Stripe and billing
+      STRIPE_ENABLED: "false"
+      BILLING_ENABLED: "false"
+      # Disable telemetry
+      NEXT_TELEMETRY_DISABLED: "1"
     ports:
       - "54323:3000"
     networks:
       - clinivault
     depends_on:
-      supabase-meta:
-        condition: service_started
+      supabase-analytics:
+        condition: service_healthy
 
   # ============================================================================
   # STEP 2: Keycloak - Identity & Access Management (Uses Supabase DB)
@@ -255,7 +319,7 @@ services:
 
   keycloak:
     build:
-      context: ../keycloak-main
+      context: ../../keycloak-main
       dockerfile: Dockerfile
     image: ${AWS_ACCOUNT_ID:-local}.dkr.ecr.${AWS_REGION:-us-east-1}.amazonaws.com/clinivault/keycloak:${VERSION:-latest}
     container_name: keycloak
@@ -299,10 +363,7 @@ services:
   # ============================================================================
 
   fhir-server:
-    build:
-      context: ../FHIR-main
-      dockerfile: Dockerfile
-    image: ${AWS_ACCOUNT_ID:-local}.dkr.ecr.${AWS_REGION:-us-east-1}.amazonaws.com/clinivault/hapi-fhir-server:${VERSION:-latest}
+    image: hapiproject/hapi:latest
     container_name: fhir-server
     restart: unless-stopped
     environment:
@@ -331,7 +392,7 @@ services:
       HAPI_FHIR_TENANT_STRATEGY: URL_BASED
       HAPI_FHIR_ALLOW_MULTIPLE_DELETE: "false"
       HAPI_FHIR_PARTITIONING_MULTITENANCY_ENABLED: "true"
-      HAPI_FHIR_PARTITIONING_DEFAULT_PARTITION_ID: DEFAULT
+      HAPI_FHIR_PARTITIONING_DEFAULT_PARTITION_ID: "0"
 
       # Performance
       HAPI_FHIR_REUSE_CACHED_SEARCH_RESULTS_MILLIS: 60000
@@ -487,7 +548,7 @@ services:
   fhir-mcp:
     container_name: fhir-mcp
     build:
-      context: ../FHIR-MCP
+      context: ../../FHIR-MCP
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
